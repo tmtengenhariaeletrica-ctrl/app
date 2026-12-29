@@ -4,7 +4,7 @@
 --suave:light-dark(#556170,#a5b1bf);--marca:light-dark(#092443,#9cc3f0);--verde:light-dark(#0a7d6c,#35c9b0);
 --ok:light-dark(#1b7f3b,#63d08c);--atn:light-dark(#8a5200,#f0b255);--erro:light-dark(#b01e1e,#ff8e86);
 --atnf:light-dark(#fff3dc,#33291a);--errof:light-dark(#fdeceb,#3a2020);--okf:light-dark(#e6f4ea,#1c3326);
---sel:light-dark(#dff1ee,#22343a);--barra:light-dark(#092443,#0c1624);--acento:light-dark(#0a7d6c,#11806f)}
+--sel:light-dark(#dff1ee,#22343a);--barra:light-dark(#092443,#0c1624);--acento:light-dark(#0a7d6c,#11806f);--g1:light-dark(#0e9a85,#17a08c);--g2:light-dark(#d9662b,#d9702f)}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0}
 body{display:grid;grid-template-rows:auto 1fr auto;background:var(--fundo);color:var(--texto);
@@ -130,3 +130,11 @@ dialog .li{padding-inline:2px}
 video.leitor{width:100%;border-radius:12px;background:#000;aspect-ratio:1;object-fit:cover}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.girando .i{animation-duration:3s}}
 @media(min-width:760px){dialog.folha{margin:auto;border-radius:18px}}
+#nova{position:fixed;left:14px;right:14px;top:calc(66px + env(safe-area-inset-top));margin:auto;max-width:440px;min-height:46px;border:0;border-radius:12px;background:#0e9a85;color:#fff;font-weight:600;z-index:8;box-shadow:0 4px 14px #0005}
+/* balanço */
+.passa{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:10px}.passa strong{min-width:130px;text-align:center;font-size:18px}.vira .i{transform:scaleX(-1)}
+.pt{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.gr{display:flex;gap:1px}.gr button{flex:1;border:0;background:none;padding:0 0 6px;font-size:11px;color:var(--suave);border-radius:6px}
+.gr span{display:flex;align-items:flex-end;justify-content:center;gap:2px;height:150px;border-bottom:1px solid var(--borda2);margin-bottom:5px}
+.gr i{width:42%;max-width:26px;border-radius:4px 4px 0 0}.gr [aria-current]{background:var(--sel);color:var(--marca);font-weight:700}
+.bh{display:grid;gap:12px}.bh div{display:grid;grid-template-columns:1fr auto;gap:3px 12px;font-size:15px}.bh span{overflow-wrap:anywhere}.bh b{font-variant-numeric:tabular-nums}.bh i{grid-column:1/-1;height:7px;border-radius:0 4px 4px 0;min-width:3px}

@@ -3,6 +3,8 @@ import { $, $$, agoraLocal, aviso, clonar, dataBR, db, diasAte, esc, folha, hoje
 import * as D from './sinc.js';
 import { ativar, campo, campoCadastro, distribuidoras, faltando, htmlCampo, htmlCampos, ler, listaFotos, por, valorTxt } from './campos.js';
 
+import * as Bol from './boleto.js';
+
 const { S, achar, visao } = D;
 const tela = $('#tela'), topo = $('#topo'), abas = $('#abas');
 let navegou = 0, passo = 0;               // telas abertas dentro do app; passo da próxima troca de endereço
@@ -82,6 +84,8 @@ T.inicio = () => {
   const v = visao(), av = [];
   const p = (peso, o) => av.push([peso, o]);
   for (const a of S.avisos.filter((x) => !x.visto && x.situacao !== 'ok')) p(-10, { h: 'sinc', i: 'alerta', c: 'erro', t: a.situacao === 'conflito' ? 'Alterado também no computador' : 'O computador não aplicou', s: `${a.titulo}: ${a.msg.length > 110 ? a.msg.slice(0, 110) + '…' : a.msg}` });
+  const nl = leituras().length;
+  if (nl) p(-9, { h: 'contas/' + (leituras()[0].direcao === 'pagar' ? 'pagar' : 'receber'), i: 'arquivo', c: 'atn', t: nl === 1 ? '1 documento lido para conferir' : `${nl} documentos lidos para conferir`, s: 'Toque para confirmar o lançamento' });
   for (const o of v.obras) { const [s, t] = D.prazo(o); if (s === 'atrasado' || s === 'breve') p(diasAte(o.prazo_entrega), { h: 'projeto/' + o.id, i: 'calendario', c: s === 'atrasado' ? 'erro' : 'atn', t: o.nome, s: t }); }
   for (const r of v.comerciais) if (D.situacaoProposta(r) === 'dar retorno') p(diasAte(r.retorno_em), { h: 'doc/' + r.id, i: 'telefone', c: 'atn', t: `Dar retorno: ${D.nomeCliente(r.cliente_id) || r.codigo}`, s: `${r.codigo} · ${moeda(D.valorDe(r))}` });
   for (const x of v.parcelas) { const s = D.situacaoParcela(x); if (s === 'atrasada' || s === 'vence em breve') p(diasAte(x.vencimento), { h: 'contas/receber', i: 'dinheiro', c: s === 'atrasada' ? 'erro' : 'atn', t: `Receber de ${D.nomeCliente(x.cliente_id) || 'cliente'}: ${moeda(x.valor)}`, s: `${s === 'atrasada' ? 'Venceu' : 'Vence'} em ${dataBR(x.vencimento)}` }); }
@@ -758,8 +762,52 @@ function montarDoc(e, r, tipo, k) {
 
 // ============================================================= contas (a receber e a pagar)
 const liParcela = (p) => { const s = D.situacaoParcela(p), c = achar('comerciais', p.comercial_id); return li({ t: D.nomeCliente(p.cliente_id) || '(sem cliente)', s: [p.descricao, c?.codigo].filter(Boolean).join(' · '), v: numBR(p.pago_em ? p.valor_pago ?? p.valor : p.valor), vs: p.pago_em ? `pago ${dataBR(p.pago_em)}` : dataBR(p.vencimento), tags: tag(s, COR_SIT[s]) + pend(p), d: `data-parc="${esc(p.id)}"` }); };
-const liConta = (c) => { const [s, t] = D.situacaoConta(c); return li({ t: c.descricao, s: [c.categoria, c.repete && c.repete !== 'Não' ? c.repete.toLowerCase() : ''].filter(Boolean).join(' · '), v: c.valor != null ? numBR(c.valor) : '', vs: dataBR(c.vencimento), tags: tag(t, { vencida: 'erro', breve: 'atn', paga: 'ok' }[s]) + pend(c), d: `data-conta="${esc(c.id)}"` }); };
+const liConta = (c) => { const [s, t] = D.situacaoConta(c); return li({ t: c.descricao, s: [c.favorecido, c.categoria, c.repete && c.repete !== 'Não' ? c.repete.toLowerCase() : ''].filter(Boolean).join(' · '), v: c.valor != null ? numBR(c.valor) : '', vs: dataBR(c.vencimento), tags: tag(t, { vencida: 'erro', breve: 'atn', paga: 'ok' }[s]) + pend(c), d: `data-conta="${esc(c.id)}"` }); };
+const segContas = (aba) => `<div class="seg">${[['receber', 'A receber'], ['pagar', 'A pagar'], ['balanco', 'Balanço']].map(([k, r]) => `<button type="button" data-ir="contas/${k}" aria-pressed="${k === aba}">${r}</button>`).join('')}</div>`;
+
+// ---------------- balanço (mesma conta de nucleo/balanco.py do programa: o que entrou e saiu, na data do pagamento)
+const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+export function balanco(v, ano, mes) {
+  const L = [...v.parcelas.filter((p) => p.pago_em).map((p) => ({ lado: 'recebido', data: p.pago_em.slice(0, 10), quem: D.nomeCliente(p.cliente_id) || p.pagador || 'Não identificado', cat: p.nota_fiscal ? 'Com nota fiscal' : 'Avulso, sem nota', valor: Number(p.valor_pago ?? p.valor ?? 0) })),
+    ...v.contas.filter((c) => c.pago_em).map((c) => ({ lado: 'pago', data: c.pago_em.slice(0, 10), quem: c.favorecido || c.descricao || 'Não identificado', cat: c.categoria || 'Outros', valor: Number(c.valor || 0) }))];
+  const ch = (a, m) => (m ? `${a}-${String(m).padStart(2, '0')}` : a ? String(a) : '');
+  const de = (k) => L.filter((x) => x.data.startsWith(k)), so = (l, lado) => Math.round(l.reduce((s, x) => s + (x.lado === lado ? x.valor : 0), 0) * 100) / 100;
+  const ls = de(ch(ano, mes)), gr = (lado, c) => { const g = {}; for (const x of ls) if (x.lado === lado) g[x[c]] = (g[x[c]] || 0) + x.valor; return Object.entries(g).sort((a, b) => b[1] - a[1]); };
+  const anos = L.map((x) => +x.data.slice(0, 4)), h = new Date().getFullYear(), a0 = Math.min(h, ...anos), a1 = Math.max(h, ...anos);
+  const pt = (k, r) => { const l = de(k); return { k, r, recebido: so(l, 'recebido'), pago: so(l, 'pago') }; };
+  const ant = !ano ? null : mes ? (mes === 1 ? [ano - 1, 12] : [ano, mes - 1]) : [ano - 1];
+  const la = ant && de(ch(...ant));
+  return { recebido: so(ls, 'recebido'), pago: so(ls, 'pago'), n: ls.length, notas: gr('recebido', 'cat'), clientes: gr('recebido', 'quem'), categorias: gr('pago', 'cat'), recebedores: gr('pago', 'quem'),
+    anterior: la?.length ? { titulo: ant[1] ? `${MESES[ant[1] - 1]}/${ant[0]}` : ant[0], valor: so(la, 'recebido') - so(la, 'pago') } : null,
+    serie: ano ? MESES.map((r, i) => pt(ch(ano, i + 1), r)) : Array.from({ length: a1 - a0 + 1 }, (_, i) => pt(String(a0 + i), String(a0 + i))) };
+}
+const sinal = (v) => (v < 0 ? '-' : '') + moeda(Math.abs(v));
+function telaBalanco() {
+  const h = new Date(), m = memoria.bal ||= { modo: 'mes', ano: h.getFullYear(), mes: h.getMonth() + 1 };
+  const b = balanco(visao(), m.modo === 'total' ? 0 : m.ano, m.modo === 'mes' ? m.mes : 0), res = b.recebido - b.pago;
+  const max = Math.max(1, ...b.serie.flatMap((s) => [s.recebido, s.pago])), pc = (x) => (x ? Math.max(1.5, (x / max) * 100) : 0);
+  const sel = m.modo === 'mes' ? b.serie[m.mes - 1].k : '';
+  const barras = (tit, l, tot, cor) => (l.length ? sec(tit) + `<div class="cx p bh">${l.slice(0, 8).map(([n, v]) => `<div><span>${esc(n)}</span><b>${numBR(v)}</b><i style="width:${(v / l[0][1]) * 100}%;background:var(--${cor})"></i></div>`).join('')}${l.length > 8 ? `<div><span>Outros (${l.length - 8})</span><b>${numBR(tot - l.slice(0, 8).reduce((s, x) => s + x[1], 0))}</b></div>` : ''}</div>` : '');
+  return {
+    titulo: 'Balanço', aba: 'contas',
+    html: segContas('balanco') + `<div class="seg" id="b-modo">${[['mes', 'Mês'], ['ano', 'Ano'], ['total', 'Total']].map(([k, r]) => `<button type="button" data-v="${k}" aria-pressed="${k === m.modo}">${r}</button>`).join('')}</div>` +
+      (m.modo === 'total' ? '' : `<div class="passa"><button type="button" class="ico" id="b-a" aria-label="Anterior">${icone('voltar')}</button><strong>${m.modo === 'mes' ? `${MESES[m.mes - 1]} de ` : ''}${m.ano}</strong><button type="button" class="ico vira" id="b-p" aria-label="Próximo">${icone('voltar')}</button></div>`) +
+      `<div class="cx p"><small style="color:var(--suave)">Resultado</small><strong style="display:block;font-size:28px;font-variant-numeric:tabular-nums${res < 0 ? ';color:var(--erro)' : ''}">${sinal(res)}</strong>${b.anterior ? `<small style="color:var(--suave)">em ${b.anterior.titulo}: ${sinal(b.anterior.valor)}</small>` : ''}</div>
+      <div class="nums" style="margin-top:10px"><div class="cx"><small><i class="pt" style="background:var(--g1)"></i>Recebido</small><strong>${moeda(b.recebido)}</strong></div><div class="cx"><small><i class="pt" style="background:var(--g2)"></i>Pago</small><strong>${moeda(b.pago)}</strong></div></div>` +
+      sec(m.modo === 'total' ? 'Ano a ano' : `Mês a mês em ${m.ano}`) + `<div class="cx p"><div class="gr" role="group" aria-label="Recebido e pago por período">${b.serie.map((s) => `<button type="button" data-k="${s.k}" ${s.k === sel ? 'aria-current="true"' : ''} aria-label="${s.r}: recebido ${moeda(s.recebido)}, pago ${moeda(s.pago)}"><span><i style="height:${pc(s.recebido)}%;background:var(--g1)"></i><i style="height:${pc(s.pago)}%;background:var(--g2)"></i></span>${s.r}</button>`).join('')}</div><p style="color:var(--suave);font-size:14px;margin-top:8px">Maior valor: ${moeda(max === 1 ? 0 : max)}. Toque numa coluna para ver ${m.modo === 'total' ? 'o ano' : 'o mês'}.</p></div>
+      <details class="cx"><summary>Ver em tabela${icone('seta')}</summary><div class="rol"><table><tr><th></th><th>Recebido</th><th>Pago</th><th>Resultado</th></tr>${b.serie.map((s) => `<tr><td style="min-width:0">${s.r}</td><td>${numBR(s.recebido)}</td><td>${numBR(s.pago)}</td><td>${numBR(s.recebido - s.pago)}</td></tr>`).join('')}</table></div></details>` +
+      barras('Recebido por tipo', b.notas, b.recebido, 'g1') + barras('Quem pagou você', b.clientes, b.recebido, 'g1') + barras('Pago por tipo', b.categorias, b.pago, 'g2') + barras('Para quem você pagou', b.recebedores, b.pago, 'g2') +
+      (b.n ? '' : '<p class="vazio">Nada recebido nem pago neste período.</p>') + '<p class="vazio">Conta o que entrou e saiu de fato, na data do pagamento. O Excel para o contador sai no programa do computador, em Balanço.</p>',
+    montar: () => {
+      const anda = (d) => { if (m.modo === 'mes') { const n = m.ano * 12 + m.mes - 1 + d; m.ano = Math.floor(n / 12); m.mes = (n % 12) + 1; } else m.ano += d; desenhar(); };
+      $$('#b-modo button').forEach((x) => { x.onclick = () => { m.modo = x.dataset.v; desenhar(); }; });
+      if ($('#b-a')) { $('#b-a').onclick = () => anda(-1); $('#b-p').onclick = () => anda(1); }
+      $$('.gr button').forEach((x) => { x.onclick = () => { const [a, mm] = x.dataset.k.split('-').map(Number); m.ano = a; if (mm) { m.mes = mm; m.modo = 'mes'; } else m.modo = 'ano'; desenhar(); }; });
+    },
+  };
+}
 T.contas = (aba = 'receber') => {
+  if (aba === 'balanco') return telaBalanco();
   const v = visao(), rec = aba === 'receber', lista = rec ? v.parcelas : v.contas;
   const ab = lista.filter((x) => !x.pago_em).sort((a, b) => (a.vencimento || '9').localeCompare(b.vencimento || '9')), pg = lista.filter((x) => x.pago_em).sort((a, b) => b.pago_em.localeCompare(a.pago_em));
   const soma = (l, f = (x) => x.valor) => moeda(l.reduce((s, x) => s + (f(x) || 0), 0)), mes = hoje().slice(0, 7);
@@ -767,21 +815,90 @@ T.contas = (aba = 'receber') => {
   const nm = (r, t, c = '') => `<div class="cx ${c}"><small>${r}</small><strong>${t}</strong></div>`;
   return {
     titulo: rec ? 'A receber' : 'A pagar', aba: 'contas', mais: () => (rec ? editarParcela() : editarConta()),
-    html: `<div class="seg"><button type="button" data-ir="contas/receber" aria-pressed="${rec}">A receber</button><button type="button" data-ir="contas/pagar" aria-pressed="${!rec}">A pagar</button></div><div class="nums">${nm('Em aberto', soma(ab))}${nm(rec ? 'Em atraso' : 'Vencidas', soma(atr), atr.length ? 'erro' : '')}${nm(rec ? 'Recebido no mês' : 'Pago no mês', soma(pg.filter((x) => x.pago_em.slice(0, 7) === mes), (x) => x.valor_pago ?? x.valor))}${nm(rec ? 'Previsto no mês' : 'Vence no mês', soma(ab.filter((x) => (x.vencimento || '').slice(0, 7) === mes)))}</div>` +
+    montar: () => { $('#ler').onclick = () => (rec ? enviarParaLer('receber') : lerBoleto()); },
+    html: htmlLeituras() + `${segContas(aba)}<div class="nums">${nm('Em aberto', soma(ab))}${nm(rec ? 'Em atraso' : 'Vencidas', soma(atr), atr.length ? 'erro' : '')}${nm(rec ? 'Recebido no mês' : 'Pago no mês', soma(pg.filter((x) => x.pago_em.slice(0, 7) === mes), (x) => x.valor_pago ?? x.valor))}${nm(rec ? 'Previsto no mês' : 'Vence no mês', soma(ab.filter((x) => (x.vencimento || '').slice(0, 7) === mes)))}</div><button type="button" class="bt forte cheio" id="ler" style="margin-top:12px">${icone(rec ? 'arquivo' : 'camera')}${rec ? 'Ler nota fiscal ou comprovante' : 'Ler boleto'}</button>` +
       sec('Em aberto') + caixa(ab.map(rec ? liParcela : liConta), rec ? 'Nada a receber.' : 'Nenhuma conta em aberto.') + (pg.length ? sec(rec ? 'Recebidas' : 'Pagas') + caixa(pg.slice(0, 30).map(rec ? liParcela : liConta)) : ''),
   };
 };
+// ---------------- leitura de boletos, notas e comprovantes
+function lerBoleto() {
+  const op = [{ i: 'colar', t: 'Colar os números', s: 'Copiados do e-mail, do WhatsApp ou do site.', f: colarBoleto }, { i: 'arquivo', t: 'Enviar o PDF ou uma foto', s: 'O computador lê e cria a conta. Aceita vários de uma vez.', f: () => enviarParaLer('pagar') }];
+  Bol.temCamera().then((tem) => { if (tem) op.unshift({ i: 'camera', t: 'Apontar a câmera', s: 'Lê o código de barras na hora, até sem internet.', f: cameraBoleto }); escolher('Ler boleto', op, (o) => o.f()); });
+}
+function contaDoCodigo(c) {
+  const ja = visao().contas.find((x) => x.codigo === c);
+  if (ja) { aviso(`Este boleto já está em Contas a pagar: ${ja.descricao}`, 'erro'); return; }
+  const d = Bol.dados(c);
+  editarConta(null, { descricao: '', categoria: d.categoria, valor: valorTxt(d.valor), vencimento: d.vencimento, repete: 'Não', pago_em: hoje(), codigo: c });
+}
+async function colarBoleto() {
+  let t = '';
+  try { t = await navigator.clipboard.readText(); } catch { /* cola à mão */ }
+  if (Bol.codigo(t)) return contaDoCodigo(Bol.codigo(t));
+  formulario('Números do boleto', [{ k: 'n', r: 'Cole ou digite os 47 ou 48 números', t: 'longo', ob: true }], {}, async (v, fechar) => { const c = Bol.codigo(v.n); if (!c) return 'Os números não conferem. Veja se copiou todos.'; await fechar(); contaDoCodigo(c); }, 'Continuar', { montar: (c) => { $('textarea', c).inputMode = 'numeric'; } });
+}
+function cameraBoleto() {
+  let fluxo, vivo = true;
+  folha('Ler código de barras', '<video class="leitor" playsinline muted style="aspect-ratio:3/4"></video><p style="margin-top:12px">Vire o celular de lado e deixe o código de barras inteiro na tela.</p>', async (c, fechar) => {
+    try {
+      fluxo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      if (!vivo) { fluxo.getTracks().forEach((t) => t.stop()); return; }
+      const v = $('video', c), det = new BarcodeDetector({ formats: ['itf'] });
+      v.srcObject = fluxo;
+      await v.play();
+      const ver = async () => {
+        if (!vivo) return;
+        for (const r of await det.detect(v).catch(() => [])) { const k = Bol.codigo(r.rawValue); if (k) { navigator.vibrate?.(60); await fechar(); contaDoCodigo(k); return; } }
+        setTimeout(ver, 120);
+      };
+      ver();
+    } catch { c.innerHTML = nota('Não consegui abrir a câmera. Dê a permissão ao app ou use “Colar os números”.', 'erro'); }
+  }, { aoFechar: () => { vivo = false; fluxo?.getTracks().forEach((t) => t.stop()); } });
+}
+function enviarParaLer(lado) {
+  if (!S.estado.leituras) { aviso('Atualize o programa do computador para ler documentos.', 'erro'); return; }
+  const inp = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: lado === 'pagar' ? 'image/*,application/pdf,.xml' : 'application/pdf,.xml,text/xml,.ofx' });
+  inp.onchange = async () => {
+    let n = 0;
+    for (const f of inp.files) try { const a = await D.guardarArquivo(f); await D.registrar(`Ler ${a.original}`, { tipo: 'ler', lado, anexo: a.nome, nome: a.original, tamanho: a.blob.size }, 'contas/' + lado); n++; } catch (e) { aviso(e.message, 'erro'); }
+    if (n) aviso('Enviado. O resultado aparece aqui quando o computador ler.');
+  };
+  inp.click();
+}
+const leituras = () => { const f = new Set(S.ops.filter((o) => o.dados.tipo === 'lancar').map((o) => o.dados.leitura)); return (S.estado.leituras || []).filter((x) => !f.has(x.id)); };
+const TIPO_LEITURA = { boleto: 'Boleto', nf: 'Nota fiscal', comprovante: 'Comprovante', extrato: 'Extrato', desconhecido: 'Não reconhecido' };
+const htmlLeituras = () => { const l = leituras(); return l.length ? `<h2 class="sec"><span>Para conferir</span></h2>` + caixa(l.map((x) => li({ i: 'alerta', c: 'atn', t: x.escolha.quem || x.descricao, s: [TIPO_LEITURA[x.tipo], x.numero && `nº ${x.numero}`, ...x.avisos, x.motivo].filter(Boolean).join(' · '), v: x.valor ? numBR(x.valor) : '?', vs: dataBR(x.escolha.data), d: `data-leitura="${x.id}"` }))) + '<div style="height:16px"></div>' : ''; };
+function conferir(id) {
+  const x = leituras().find((l) => l.id === id);
+  if (!x) return;
+  const e = x.escolha, v = visao(), dup = x.direcao === 'pagar' ? ['pagar', 'receber'] : ['receber', 'pagar'];
+  const AC = { pagar: [['pagar', 'Conta a pagar'], ['pago', 'Conta já paga']], receber: [['receber', 'A receber'], ['recebido', 'Já recebido']] };
+  const alvo = (t, l) => l.filter((a) => !a.pago_em && typeof a.id === 'number').map((a) => [`${t}${a.id}`, `${t === 'p' ? 'Pagar' : 'Receber'}: ${[t === 'r' && D.nomeCliente(a.cliente_id), a.descricao].filter(Boolean).join(' · ')} · ${a.valor ? numBR(a.valor) : 'sem valor'} · ${dataBR(a.vencimento)}`]);
+  const lado = (a) => (a === 'pagar' || a === 'pago' ? 'p' : 'r'), ini = AC[dup[0]].some(([a]) => a === e.acao) ? e.acao : dup[0];
+  const cs = [{ k: 'acao', r: 'Lançar como', t: 'combo', o: [...AC[dup[0]], ...AC[dup[1]], ['ignorar', 'Não lançar']] }, { k: 'alvo', r: 'Ligar a', t: 'combo', o: [['', '(lançamento novo)'], ...alvo('p', v.contas), ...alvo('r', v.parcelas)] },
+    { k: 'quem', r: 'Quem paga (receber) ou quem recebe (pagar)', t: 'texto' }, { k: 'descricao', r: 'Descrição (se for novo)', t: 'texto' }, { k: 'valor', r: 'Valor (R$)', t: 'texto' }, { k: 'data', r: 'Vencimento, ou data do pagamento', t: 'data' }, { k: 'nota_fiscal', r: 'Nº da nota fiscal', t: 'texto', dica: 'Vazio = sem nota (avulso).' }, { k: 'cliente_id', r: 'Cliente', t: 'combo', o: [...opClientes(), ...(e.quem && !e.cliente_id ? [['novo', `+ Cadastrar “${e.quem}” como cliente`]] : [])], dica: 'O documento vai também para a pasta dele.' }, { k: 'forma', r: 'Forma', t: 'combo_livre', o: FORMAS }];
+  formulario(TIPO_LEITURA[x.tipo], cs, { ...e, acao: ini, alvo: e.alvo ? lado(ini) + e.alvo : '', valor: valorTxt(e.valor), cliente_id: e.cliente_id ?? '' }, async (r, fechar) => {
+    if (r.acao !== 'ignorar') {
+      if (!numero(r.valor)) return 'Informe o valor (ex.: 189,90).';
+      if (r.alvo && r.alvo[0] !== lado(r.acao)) return '“Lançar como” e “Ligar a” são de lados diferentes (pagar e receber).';
+    }
+    await fechar();
+    await D.registrar(`${x.descricao}: ${r.acao === 'ignorar' ? 'não lançar' : moeda(numero(r.valor))}`, { tipo: 'lancar', leitura: x.id, escolha: { ...e, ...r, valor: numero(r.valor), data: r.data || null, alvo: r.alvo ? +r.alvo.slice(1) : null, cliente_id: idCampo(r.cliente_id) } }, 'contas/' + (lado(r.acao) === 'p' ? 'pagar' : 'receber'));
+    aviso('Confirmado. Entra em Contas quando o computador receber.');
+  }, 'Confirmar', { montar: (c) => { const av = [...x.avisos, x.nome].filter(Boolean).join(' · '); if (av) c.insertAdjacentHTML('afterbegin', `<p class="vazio" style="padding:0 0 12px">${esc(av)}</p>`); } });
+}
+const FORMAS = ['Pix', 'Transferência', 'Boleto', 'Dinheiro', 'Cartão'];
 const valorObrig = (v) => { const n = numero(v); return n === null ? 'Valor inválido (ex.: 189,90).' : null; };
 function verParcela(id) {
   const p = achar('parcelas', id);
   if (!p) return;
   const t = `${D.nomeCliente(p.cliente_id)} ${p.descricao || ''}`.trim();
-  folha(D.nomeCliente(p.cliente_id) || 'Parcela', `<strong style="font-size:26px">${moeda(p.valor)}</strong>${dl([['Descrição', p.descricao], ['Vencimento', dataBR(p.vencimento)], ['Pago em', dataBR(p.pago_em)], ['Valor recebido', p.valor_pago != null ? moeda(p.valor_pago) : ''], ['Forma', p.forma], ['Nota fiscal', p.nota_fiscal], ['Observação', p.obs]]).replace(' p"', '" style="margin-top:14px"')}<div class="botoes"><button type="button" class="bt" id="p-e">Editar</button><button type="button" class="bt forte" id="p-p">${p.pago_em ? 'Desfazer pagamento' : 'Registrar pagamento'}</button></div>`, (c, fechar) => {
+  folha(D.nomeCliente(p.cliente_id) || 'Parcela', `<strong style="font-size:26px">${moeda(p.valor)}</strong>${dl([['Descrição', p.descricao], ['Vencimento', dataBR(p.vencimento)], ['Pago em', dataBR(p.pago_em)], ['Valor recebido', p.valor_pago != null ? moeda(p.valor_pago) : ''], ['Quem pagou', p.pagador], ['Forma', p.forma], ['Nota fiscal', p.nota_fiscal], ['Observação', p.obs]]).replace(' p"', '" style="margin-top:14px"')}<div class="botoes"><button type="button" class="bt" id="p-e">Editar</button><button type="button" class="bt forte" id="p-p">${p.pago_em ? 'Desfazer pagamento' : 'Registrar pagamento'}</button></div>`, (c, fechar) => {
     $('#p-e', c).onclick = async () => { await fechar(); editarParcela(p); };
     $('#p-p', c).onclick = async () => {
       await fechar();
       if (p.pago_em) { await D.salvar('parcelas', p.id, { pago_em: null, valor_pago: null }, `Pagamento desfeito: ${t}`, null, 'contas/receber'); aviso('Pagamento desfeito'); return; }
-      formulario('Registrar pagamento', [{ k: 'pago_em', r: 'Data', t: 'data', ob: true }, { k: 'valor_pago', r: 'Valor recebido (R$)', t: 'texto', ob: true }, { k: 'forma', r: 'Forma', t: 'combo_livre', o: ['Pix', 'Transferência', 'Boleto', 'Dinheiro', 'Cartão'] }, { k: 'nota_fiscal', r: 'Nº da nota fiscal', t: 'texto' }], { pago_em: hoje(), valor_pago: numBR(p.valor), forma: 'Pix', nota_fiscal: p.nota_fiscal }, async (v, f2) => {
+      formulario('Registrar pagamento', [{ k: 'pago_em', r: 'Data', t: 'data', ob: true }, { k: 'valor_pago', r: 'Valor recebido (R$)', t: 'texto', ob: true }, { k: 'forma', r: 'Forma', t: 'combo_livre', o: FORMAS }, { k: 'nota_fiscal', r: 'Nº da nota fiscal', t: 'texto', dica: 'Vazio = sem nota (avulso).' }], { pago_em: hoje(), valor_pago: numBR(p.valor), forma: 'Pix', nota_fiscal: p.nota_fiscal }, async (v, f2) => {
         const er = valorObrig(v.valor_pago); if (er) return er;
         await f2();
         await D.salvar('parcelas', p.id, { ...v, valor_pago: numero(v.valor_pago) }, `Recebido: ${t}`, null, 'contas/receber');
@@ -791,31 +908,38 @@ function verParcela(id) {
   });
 }
 function editarParcela(p) {
-  formulario(p ? 'Editar parcela' : 'Nova parcela', [{ k: 'cliente_id', r: 'Cliente', t: 'combo', o: opClientes() }, { k: 'descricao', r: 'Descrição', t: 'texto' }, { k: 'valor', r: 'Valor (R$)', t: 'texto', ob: true }, { k: 'vencimento', r: 'Vencimento', t: 'data', ob: true }, { k: 'obs', r: 'Observação', t: 'longo' }], p ? { ...p, cliente_id: p.cliente_id ?? '', valor: numBR(p.valor) } : { vencimento: hoje() }, async (v, fechar) => {
+  formulario(p ? 'Editar parcela' : 'Nova parcela', [{ k: 'cliente_id', r: 'Cliente', t: 'combo', o: opClientes() }, { k: 'descricao', r: 'Descrição', t: 'texto' }, { k: 'valor', r: 'Valor (R$)', t: 'texto', ob: true }, { k: 'vencimento', r: p ? 'Vencimento' : 'Vencimento, ou data do recebimento', t: 'data', ob: true }, ...(p ? [] : [{ k: '_recebi', r: 'Já recebi este valor', t: 'check' }, { k: 'forma', r: 'Forma (se já recebeu)', t: 'combo_livre', o: FORMAS }]), { k: 'nota_fiscal', r: 'Nº da nota fiscal', t: 'texto', dica: 'Vazio = sem nota (avulso).' }, { k: 'obs', r: 'Observação', t: 'longo' }], p ? { ...p, cliente_id: p.cliente_id ?? '', valor: numBR(p.valor) } : { vencimento: hoje(), forma: 'Pix' }, async (v, fechar) => {
     const er = valorObrig(v.valor); if (er) return er;
     await fechar();
-    await D.salvar('parcelas', p?.id, { ...v, cliente_id: idCampo(v.cliente_id), valor: numero(v.valor) }, `Parcela ${v.descricao || moeda(numero(v.valor))}`, null, 'contas/receber');
+    const { _recebi, ...w } = v;
+    if (!p) { if (_recebi) Object.assign(w, { pago_em: v.vencimento, valor_pago: numero(v.valor) }); else delete w.forma; }
+    await D.salvar('parcelas', p?.id, { ...w, cliente_id: idCampo(v.cliente_id), valor: numero(v.valor) }, `Parcela ${v.descricao || moeda(numero(v.valor))}`, null, 'contas/receber');
     aviso('Parcela salva');
   });
 }
 function verConta(id) {
   const c = achar('contas', id);
   if (!c) return;
-  folha(c.descricao, `<strong style="font-size:26px">${c.valor != null ? moeda(c.valor) : 'Sem valor'}</strong>${dl([['Situação', D.situacaoConta(c)[1]], ['Vencimento', dataBR(c.vencimento)], ['Paga em', dataBR(c.pago_em)], ['Tipo', c.categoria], ['Repete', c.repete], ['Observação', c.obs]]).replace(' p"', '" style="margin-top:14px"')}<div class="botoes"><button type="button" class="bt" id="c-e">Editar</button><button type="button" class="bt forte" id="c-p">${c.pago_em ? 'Desfazer pagamento' : 'Marcar como paga'}</button></div>`, (x, fechar) => {
+  folha(c.descricao, `<strong style="font-size:26px">${c.valor != null ? moeda(c.valor) : 'Sem valor'}</strong>${dl([['Situação', D.situacaoConta(c)[1]], ['Vencimento', dataBR(c.vencimento)], ['Paga em', dataBR(c.pago_em)], ['Quem recebe', c.favorecido], ['Cliente ligado', D.nomeCliente(c.cliente_id)], ['Tipo', c.categoria], ['Repete', c.repete], ['Observação', c.obs]]).replace(' p"', '" style="margin-top:14px"')}${c.codigo && !c.pago_em ? `<button type="button" class="bt cheio" id="c-cod" style="margin-top:14px">${icone('copiar')}Copiar código para pagar no banco</button>` : ''}<div class="botoes"><button type="button" class="bt" id="c-e">Editar</button><button type="button" class="bt forte" id="c-p">${c.pago_em ? 'Desfazer pagamento' : 'Marcar como paga'}</button></div>`, (x, fechar) => {
+    if ($('#c-cod', x)) $('#c-cod', x).onclick = () => copiar(Bol.linha(c.codigo));
     $('#c-e', x).onclick = async () => { await fechar(); editarConta(c); };
     $('#c-p', x).onclick = async () => {
       await fechar();
-      await D.registrar(`${c.pago_em ? 'Pagamento desfeito' : 'Paga'}: ${c.descricao}`, c.pago_em ? { tipo: 'desfazer_conta', tabela: 'contas', reg: c.id } : { tipo: 'pagar_conta', tabela: 'contas', reg: c.id, pago_em: hoje() }, 'contas/pagar');
-      aviso(c.pago_em ? 'Pagamento desfeito' : c.repete && c.repete !== 'Não' ? 'Paga. O computador cria a próxima.' : 'Conta paga');
+      if (c.pago_em) { await D.registrar(`Pagamento desfeito: ${c.descricao}`, { tipo: 'desfazer_conta', tabela: 'contas', reg: c.id }, 'contas/pagar'); aviso('Pagamento desfeito'); return; }
+      const em = await new Promise((ok) => formulario('Marcar como paga', [{ k: 'd', r: 'Data do pagamento', t: 'data', ob: true }], { d: hoje() }, async (v, f2) => { if (v.d > hoje()) return 'A data está no futuro.'; await f2(); ok(v.d); }, 'Confirmar'));
+      await D.registrar(`Paga: ${c.descricao}`, { tipo: 'pagar_conta', tabela: 'contas', reg: c.id, pago_em: em }, 'contas/pagar');
+      aviso(c.repete && c.repete !== 'Não' ? 'Paga. O computador cria a próxima.' : 'Conta paga');
     };
   });
 }
-function editarConta(c) {
+function editarConta(c, ini) {
   const L = S.telas.contas;
-  formulario(c ? 'Editar conta' : 'Nova conta a pagar', [{ k: 'descricao', r: 'Descrição', t: 'texto', ob: true }, { k: 'categoria', r: 'Tipo', t: 'combo_livre', o: L.categorias }, { k: 'valor', r: 'Valor (R$), pode ficar em branco', t: 'texto' }, { k: 'vencimento', r: 'Vencimento', t: 'data', dica: 'Em branco = sem aviso.' }, { k: 'repete', r: 'Repete', t: 'combo', o: L.repete }, { k: 'obs', r: 'Observação', t: 'longo' }], c ? { ...c, valor: valorTxt(c.valor), repete: c.repete || 'Não' } : { categoria: L.categorias[0], repete: 'Não' }, async (v, fechar) => {
+  formulario(c ? 'Editar conta' : 'Nova conta a pagar', [{ k: 'descricao', r: 'Descrição', t: 'texto', ob: true }, { k: 'favorecido', r: 'Quem recebe (empresa ou pessoa)', t: 'texto' }, { k: 'categoria', r: 'Tipo', t: 'combo_livre', o: L.categorias }, { k: 'cliente_id', r: 'Cliente ligado a este gasto (ex.: ART), se houver', t: 'combo', o: opClientes() }, { k: 'valor', r: 'Valor (R$), pode ficar em branco', t: 'texto' }, ...(c ? [] : [{ k: '_paguei', r: 'Já paguei (pagamento avulso)', t: 'check' }, { k: 'pago_em', r: 'Data do pagamento, se já pagou', t: 'data' }]), ...(c?.pago_em ? [{ k: 'pago_em', r: 'Data do pagamento', t: 'data', ob: true }] : []), { k: 'vencimento', r: 'Vencimento', t: 'data', dica: 'Em branco = sem aviso.' }, { k: 'repete', r: 'Repete', t: 'combo', o: L.repete }, { k: 'obs', r: 'Observação', t: 'longo' }], c ? { ...c, valor: valorTxt(c.valor), repete: c.repete || 'Não', cliente_id: c.cliente_id ?? '' } : ini || { categoria: L.categorias[0], repete: 'Não', pago_em: hoje() }, async (v, fechar) => {
+    if (!c) { if (v._paguei) { if (!numero(v.valor)) return 'Informe o valor pago.'; v.pago_em ||= hoje(); v.vencimento ||= v.pago_em; } else delete v.pago_em; delete v._paguei; }
+    if (v.pago_em > hoje()) return 'Data do pagamento no futuro: confira o ano.';
     if (!vazio(v.valor) && valorObrig(v.valor)) return valorObrig(v.valor);
     await fechar();
-    await D.salvar('contas', c?.id, { ...v, valor: numero(v.valor), vencimento: v.vencimento || null }, `Conta ${v.descricao}`, null, 'contas/pagar');
+    await D.salvar('contas', c?.id, { ...v, valor: numero(v.valor), cliente_id: idCampo(v.cliente_id), vencimento: v.vencimento || null, ...(ini?.codigo && { codigo: ini.codigo }) }, `Conta ${v.descricao}`, null, 'contas/pagar');
     aviso('Conta salva');
   });
 }
@@ -977,7 +1101,8 @@ document.addEventListener('click', (e) => {
     if (a.dataset.ac === 'checklist') ir(`checklists?obra=${ctx.obra || ''}&cliente=${ctx.cliente || ''}`);
     return;
   }
-  const t = e.target.closest('[data-anot],[data-parc],[data-conta]');
+  const t = e.target.closest('[data-anot],[data-parc],[data-conta],[data-leitura]');
+  if (t?.dataset.leitura) { conferir(+t.dataset.leitura); return; }
   if (t) t.dataset.anot ? verAnotacao(t.dataset.anot) : t.dataset.parc ? verParcela(t.dataset.parc) : verConta(t.dataset.conta);
 });
 
@@ -1009,13 +1134,27 @@ D.aoMudar((que) => {
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') rasc.agora(); });
 window.addEventListener('pagehide', () => rasc.agora());
+/** Versão nova do app: troca sozinha se a tela permitir; se a pessoa estiver preenchendo algo, mostra um botão. */
+function atualizarSozinho() {
+  if (!('serviceWorker' in navigator)) return;
+  const tinha = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((r) => document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') r.update().catch(() => {}); })).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!tinha) return;                                    // primeira instalação
+    const ir_ = () => { rasc.agora(); location.reload(); };
+    if (!atual.d?.edicao && !$('dialog.folha')) { ir_(); return; }
+    if ($('#nova')) return;
+    document.body.insertAdjacentHTML('beforeend', '<button type="button" id="nova">Versão nova do app: toque para atualizar</button>');
+    $('#nova').onclick = ir_;
+  });
+}
 const acordar = () => { if (document.visibilityState === 'visible') D.sincronizar(); };
 document.addEventListener('visibilitychange', acordar);
 window.addEventListener('online', acordar);
 setInterval(acordar, 45000);
 
 (async () => {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  atualizarSozinho();
   await D.carregar();
   const c = D.lerCodigo(location.hash.startsWith('#c=') ? location.hash : '');
   if (c) await receberCodigo(c);
