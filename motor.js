@@ -29,6 +29,12 @@ def somar(servico, d):
     from modulos.comercial import combinado
     return combinado.somar(servico, d)
 
+def orcamento(itens, fator, imposto):
+    from modulos.comercial import combinado
+    if not hasattr(combinado, 'orcamento'):
+        raise Exception('Atualize o programa do computador para somar vários serviços.')
+    return combinado.orcamento(itens, fator, imposto)
+
 class Catalogo:
     def __init__(self, itens):
         self.itens = itens

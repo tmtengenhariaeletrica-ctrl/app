@@ -539,14 +539,85 @@ function blocoHonorarios(raiz, serv, dados, aoUsar, rotUsar) {
     b.disabled = false;
   };
 }
-T.honorarios = () => ({
+T.honorarios = () => (memoria.hon === 'varios' ? honVarios() : honUm());
+const segHon = () => seg('hon', [['um', 'Um serviço'], ['varios', 'Vários serviços']], memoria.hon || 'um');
+const honUm = () => ({
   titulo: 'Honorários', volta: '', edicao: true,
-  html: `<div class="cx p">${htmlCampo({ k: '_s', r: 'Serviço', t: 'combo', o: porNumero().map(([k, s]) => [k, s.nome]) }, memoria.hserv || 'instalacoes')}<div id="hon"></div></div>`,
+  html: segHon() + `<div class="cx p">${htmlCampo({ k: '_s', r: 'Serviço', t: 'combo', o: porNumero().map(([k, s]) => [k, s.nome]) }, memoria.hserv || 'instalacoes')}<div id="hon"></div></div>`,
   montar: () => {
     const sel = $('[data-k=_s]'), f = () => { memoria.hserv = sel.value; blocoHonorarios($('#hon'), sel.value, {}, (v, ent) => { memoria.valores = { ...v, ...(ent.area_m2 && { area_m2: ent.area_m2 }) }; ir('doc-editar/proposta?servico=' + sel.value); }, 'Criar proposta com este valor'); };
     sel.onchange = f; f();
   },
 });
+
+/** Vários serviços num valor só: a lista fica guardada no aparelho até ser limpa. */
+function honVarios() {
+  const H = S.estado.honorarios, e = rasc.ler('hon-varios') || { itens: [], fator: virg(H.fator_escritorio), imposto: virg(H.imposto_percentual), desc: '0', tipo: '%' };
+  return {
+    titulo: 'Honorários', volta: '', edicao: true,
+    html: segHon() + '<div id="hv-l"></div><div id="hv-t"></div>',
+    montar: () => {
+      const L = $('#hv-l'), R = $('#hv-t');
+      let res = null, dsc = null, n = 0;
+      const guardar = () => rasc.guardar('hon-varios', () => e);
+      const lista = () => {
+        L.innerHTML = `<div class="cx">${e.itens.map((it, i) => { const x = res?.itens[i]; return li({ t: servico(it.servico), s: [x?.detalhe, x?.aviso].filter(Boolean).join(' · ') || ' ', v: x ? numBR(x.valor) : '…', vs: x ? `mín. ${numBR(x.minimo)}` : '', d: `data-hv="${i}"` }); }).join('') || '<p class="vazio">Monte a lista com todos os serviços que o cliente quer. O primeiro será o principal da proposta.</p>'}<div class="item"><button type="button" class="bt ${e.itens.length ? '' : 'forte'} cheio" id="hv-mais">${icone('mais')}Adicionar serviço</button></div></div>`;
+      };
+      const item = (i, serv) => {
+        const novo = i < 0, s = novo ? serv : e.itens[i].servico, cs = S.telas.servicos[s].honorarios;
+        folha(servico(s), htmlCampos(cs, novo ? {} : e.itens[i].dados) + `<div class="botoes">${novo ? '' : `<button type="button" class="bt perigo" id="hv-x" aria-label="Remover">${icone('lixo')}</button><button type="button" class="bt" id="hv-d" aria-label="Duplicar">${icone('duplicar')}</button>`}<button type="button" class="bt forte" id="hv-ok" style="flex:3">${novo ? 'Adicionar' : 'Pronto'}</button></div>`, (c, fechar) => {
+          const fim = async (f) => { f(); guardar(); await fechar(); calc(); };
+          const pega = () => ({ servico: s, dados: ler(c) });
+          $('#hv-ok', c).onclick = () => fim(() => (novo ? e.itens.push(pega()) : e.itens.splice(i, 1, pega())));
+          if (!novo) { $('#hv-x', c).onclick = () => fim(() => e.itens.splice(i, 1)); $('#hv-d', c).onclick = () => fim(() => e.itens.splice(i, 1, pega(), pega())); }
+        });
+      };
+      const total = async () => {
+        dsc = await D.calcular('desconto', { sugerido: res.sugerido, minimo: res.minimo }, e.tipo, e.desc || '0');
+        $('#h-f', R).textContent = moeda(dsc.final);
+        $('#h-a', R).innerHTML = `${dsc.limitado ? '<span class="tag erro">Travado no mínimo</span> ' : ''}Desconto máximo possível: ${moeda(dsc.desconto_max)} (${virg(dsc.desconto_max_pct.toFixed(1))}%)`;
+      };
+      const calc = async () => {
+        const v = ++n;
+        res = null; lista();
+        if (!e.itens.length) { R.innerHTML = ''; return; }
+        if (!R.innerHTML) R.innerHTML = '<p class="vazio">Calculando…</p>';
+        try {
+          const r = await D.calcular('orcamento', e.itens, e.fator, e.imposto);
+          if (v !== n) return;                    // outra mudança chegou enquanto calculava
+          res = r;
+        } catch (er) { if (v === n) R.innerHTML = nota(esc(er.message.replace(/^Exception: /, '')), 'erro'); return; }
+        lista();
+        R.innerHTML = `${sec('Total, com uma ART só')}<div class="nums"><div class="cx erro"><small>Mínimo</small><strong>${moeda(res.minimo)}</strong></div><div class="cx"><small>Sugerido</small><strong>${moeda(res.sugerido)}</strong></div></div>
+          ${res.itens.length > 1 && res.economia > 0 ? `<p class="vazio" style="padding:10px 2px 0">Contratados separados, dariam ${moeda(res.separado)}.</p>` : ''}
+          <div class="campo" style="margin-top:14px"><label for="h-d">Desconto</label><div style="display:flex;gap:8px"><input id="h-d" inputmode="decimal" value="${esc(e.desc)}" style="flex:2"><select id="h-t" aria-label="Tipo do desconto" style="flex:1">${['%', 'R$'].map((x) => `<option${x === e.tipo ? ' selected' : ''}>${x}</option>`).join('')}</select></div></div>
+          <div class="cx p"><small style="color:var(--suave)">Valor final</small><strong id="h-f" style="display:block;font-size:26px"></strong><small id="h-a"></small></div>
+          <button type="button" class="bt forte cheio" id="hv-p" style="margin-top:12px">Criar proposta com estes serviços</button>
+          <details class="cx" style="margin-top:12px"><summary>Fator e imposto${icone('seta')}</summary><div class="p nums">${htmlCampo({ k: 'fator_escritorio', r: 'Fator do escritório', t: 'texto' }, e.fator)}${htmlCampo({ k: 'imposto_percentual', r: 'Imposto da nota (%)', t: 'texto' }, e.imposto)}</div></details>
+          <details class="cx"><summary>Como foi calculado${icone('seta')}</summary><div class="p"><p style="margin-bottom:10px">Honorário líquido ${moeda(res.liquido)} + ART ${moeda(res.art)} + imposto ${moeda(res.imposto)}. A ART entra uma vez, no primeiro item. Abaixo, cada serviço calculado sozinho.</p>${res.itens.map((x) => `<pre class="memo" style="border-top:1px solid var(--borda);padding:10px 0">${esc(x.texto)}</pre>`).join('')}</div></details>
+          <button type="button" class="bt cheio" id="hv-z" style="margin-top:12px">${icone('lixo')}Limpar a lista</button>`;
+        $('#h-d', R).oninput = (x) => { e.desc = x.target.value; guardar(); total(); };
+        $('#h-t', R).onchange = (x) => { e.tipo = x.target.value; guardar(); total(); };
+        for (const [k, a] of [['fator_escritorio', 'fator'], ['imposto_percentual', 'imposto']]) $(`[data-k=${k}]`, R).onchange = (x) => { e[a] = x.target.value; guardar(); calc(); };
+        $('#hv-z', R).onclick = async () => { if (await perguntar('Limpar a lista?', 'Todos os serviços saem da lista.', 'Limpar', true)) { e.itens = []; e.desc = '0'; guardar(); calc(); } };
+        $('#hv-p', R).onclick = async () => {
+          await total();
+          const p = res.proposta;
+          rasc.apagar('doc-proposta');            // começa uma proposta nova, sem misturar com um rascunho antigo
+          memoria.valores = { ...p.dados, valor: numBR(dsc.final), valor_sem_desconto: dsc.desconto > 0 ? numBR(res.sugerido) : '' };
+          ir('doc-editar/proposta?servico=' + p.servico);
+        };
+        await total();
+      };
+      L.onclick = (x) => {
+        const b = x.target.closest('[data-hv]');
+        if (b) item(+b.dataset.hv);
+        else if (x.target.closest('#hv-mais')) escolher('Qual serviço?', porNumero().map(([k, s]) => ({ i: 'honorarios', t: s.nome, k })), ({ k }) => item(-1, k));
+      };
+      calc();
+    },
+  };
+}
 
 // ============================================================= propostas e contratos
 T.comercial = (aba = 'proposta') => {

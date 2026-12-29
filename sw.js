@@ -1,5 +1,5 @@
 // Guarda o app no aparelho para abrir sem internet. Mudou algum arquivo do app? Aumente VERSAO.
-const VERSAO = 'tmt-app-1';
+const VERSAO = 'tmt-app-2';
 const CALCULO = 'tmt-calculo-0.27.7';      // Python do navegador: grande, só troca quando ele muda
 const APP = ['./', 'index.html', 'app.css', 'app.js', 'base.js', 'sinc.js', 'campos.js', 'icones.js', 'motor.js', 'jsqr.js',
   'manifest.webmanifest', 'icones/simbolo.png', 'icones/icone-192.png', 'icones/favicon.png', 'icones/apple-180.png'];
