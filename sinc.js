@@ -83,7 +83,7 @@ export async function sincronizar() {
 }
 
 async function enviar() {
-  const falta = S.ops.filter((o) => !o.enviada);
+  const falta = S.ops.filter((o) => !o.enviada && !(o.ate > Date.now()));       // .ate: ainda dá para desfazer
   const marcar = async (os) => { for (const o of os) { o.enviada = true; await db.gravarOp(o); } };
   // primeiro os textos (leves); depois as fotos, uma a uma: com sinal fraco o principal já foi
   const leves = falta.filter((o) => !o.dados.anexo);
@@ -146,18 +146,28 @@ export const novoId = () => 'n-' + sorteio();
 let seq = 0;
 
 /** Põe a alteração na fila (vale já na tela) e tenta enviar. titulo: texto da lista de sincronização;
- *  local: o que só a tela daqui usa (ex.: resultado calculado no celular; o computador calcula o dele). */
-export async function registrar(titulo, dados, rota = '', local = null) {
+ *  local: o que só a tela daqui usa (ex.: resultado calculado no celular; o computador calcula o dele);
+ *  segurar: milissegundos antes de enviar, para dar tempo de desfazer com cancelar(). */
+export async function registrar(titulo, dados, rota = '', local = null, segurar = 0) {
   const id = 'op-' + sorteio();
   const o = {
-    nome: `${Date.now()}-${String(seq++ % 1e4).padStart(4, '0')}-${id}.json`, titulo, rota, enviada: false, local,
+    nome: `${Date.now()}-${String(seq++ % 1e4).padStart(4, '0')}-${id}.json`, titulo, rota, enviada: false, local, ...(segurar && { ate: Date.now() + segurar }),
     dados: { v: 1, id, quando: new Date().toISOString(), ...dados },
   };
   await db.gravarOp(o);
   S.ops.push(o);
   mudou('dados');
   sincronizar();
+  if (segurar) setTimeout(sincronizar, segurar + 300);
   return o;
+}
+/** Tira da fila uma alteração que ainda não saiu do celular. Devolve false se já foi. */
+export async function cancelar(o) {
+  if (o.enviada || !(o.ate > Date.now()) || !S.ops.includes(o)) return false;
+  S.ops = S.ops.filter((x) => x !== o);
+  await db.apagarOp(o.nome);
+  mudou('dados');
+  return true;
 }
 
 const igual = (a, b) => (vazio(a) || a === false ? '' : JSON.stringify(a)) === (vazio(b) || b === false ? '' : JSON.stringify(b));

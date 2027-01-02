@@ -1,5 +1,5 @@
 // Telas do app.
-import { $, $$, agoraLocal, aviso, clonar, dataBR, db, diasAte, esc, folha, hoje, horaBR, icone, moeda, numBR, numero, perguntar, sim, somarDias, vazio } from './base.js';
+import { $, $$, TEMPO_DESFAZER, agoraLocal, aviso, clonar, dataBR, db, diasAte, esc, folha, hoje, horaBR, icone, moeda, numBR, numero, perguntar, semAcento, sim, somarDias, vazio } from './base.js';
 import * as D from './sinc.js';
 import { ativar, campo, campoCadastro, distribuidoras, faltando, htmlCampo, htmlCampos, ler, listaFotos, por, valorTxt } from './campos.js';
 
@@ -26,7 +26,6 @@ const servico = (k) => S.telas.servicos[k]?.nome || k;
 const opClientes = () => [['', '(sem cliente)'], ...visao().clientes.map((c) => [c.id, rot(c)])];
 const opObras = (cli) => [['', '(nenhum)'], ...visao().obras.filter((o) => !cli || !o.cliente_id || String(o.cliente_id) === String(cli)).map((o) => [o.id, rot(o)])];
 const idCampo = (v) => (v === '' || v == null ? null : /^\d+$/.test(v) ? Number(v) : v);
-const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const COR_PROP = { 'dar retorno': 'atn', vencida: 'erro', recusada: 'erro', cancelada: '', cancelado: '', aceita: 'ok', assinado: 'ok', 'concluído': 'ok' };
 const COR_SIT = { atrasado: 'erro', breve: 'atn', atrasada: 'erro', vencida: 'erro', 'vence em breve': 'atn', paga: 'ok' };
 const memoria = {};                       // filtro e busca de cada lista, enquanto o app está aberto
@@ -51,7 +50,9 @@ function formulario(titulo, campos, valores, aoSalvar, botao = 'Salvar', { extra
 }
 /** Lista de escolhas numa folha. */
 function escolher(titulo, itens, aoEscolher) {
-  folha(titulo, itens.map((x, i) => li({ ...x, h: '', d: `data-i="${i}"` })).join('') || '<p class="vazio">Nada para escolher.</p>', (c, fechar) => {
+  const longa = itens.length > 9;
+  folha(titulo, (longa ? buscaHtml('Buscar') : '') + (itens.map((x, i) => li({ ...x, h: '', d: `data-i="${i}" ${db_(x.t, x.s)}` })).join('') || '<p class="vazio">Nada para escolher.</p>') + '<p class="vazio nada" hidden>Nada encontrado.</p>', (c, fechar) => {
+    if (longa) filtrar(c);
     c.onclick = async (e) => { const b = e.target.closest('[data-i]'); if (b) { await fechar(); aoEscolher(itens[+b.dataset.i]); } };
   });
 }
@@ -59,8 +60,17 @@ function escolher(titulo, itens, aoEscolher) {
 function filtrar(raiz, chave) {
   const inp = $('.busca input', raiz);
   if (!inp) return;
-  const f = () => { const q = semAcento(inp.value); memoria[chave] = inp.value; let n = 0; $$('[data-busca]', raiz).forEach((e) => { const ok = !q || e.dataset.busca.includes(q); e.hidden = !ok; e.style.display = ok ? '' : 'none'; n += ok; }); const v = $('.nada', raiz); if (v) v.hidden = n > 0; };
-  inp.value = memoria[chave] || '';
+  const f = () => {
+    const q = semAcento(inp.value.trim());
+    if (chave) memoria[chave] = inp.value;
+    let n = 0;
+    $$('[data-busca]', raiz).forEach((e) => { const ok = q ? e.dataset.busca.includes(q) : !('extra' in e.dataset); e.hidden = !ok; e.style.display = ok ? '' : 'none'; n += ok; });
+    $$('.grp', raiz).forEach((g) => { g.style.display = q && !$('[data-busca]:not([hidden])', g) ? 'none' : ''; });
+    $$('.semq', raiz).forEach((g) => { g.style.display = q ? 'none' : ''; });
+    const v = $('.nada', raiz);
+    if (v) v.hidden = n > 0 || !q;
+  };
+  inp.value = (chave && memoria[chave]) || '';
   inp.oninput = f;
   f();
 }
@@ -82,28 +92,34 @@ const htmlRascunho = `<div class="nota">${icone('editar')}<div>Continuando de on
 const T = {};
 T.inicio = () => {
   const v = visao(), av = [];
-  const p = (peso, o) => av.push([peso, o]);
+  const p = (peso, o, g = '') => av.push([peso, o, g]);
   for (const a of S.avisos.filter((x) => !x.visto && x.situacao !== 'ok')) p(-10, { h: 'sinc', i: 'alerta', c: 'erro', t: a.situacao === 'conflito' ? 'Alterado também no computador' : 'O computador não aplicou', s: `${a.titulo}: ${a.msg.length > 110 ? a.msg.slice(0, 110) + '…' : a.msg}` });
   const nl = leituras().length;
   if (nl) p(-9, { h: 'contas/' + (leituras()[0].direcao === 'pagar' ? 'pagar' : 'receber'), i: 'arquivo', c: 'atn', t: nl === 1 ? '1 documento lido para conferir' : `${nl} documentos lidos para conferir`, s: 'Toque para confirmar o lançamento' });
-  for (const o of v.obras) { const [s, t] = D.prazo(o); if (s === 'atrasado' || s === 'breve') p(diasAte(o.prazo_entrega), { h: 'projeto/' + o.id, i: 'calendario', c: s === 'atrasado' ? 'erro' : 'atn', t: o.nome, s: t }); }
-  for (const r of v.comerciais) if (D.situacaoProposta(r) === 'dar retorno') p(diasAte(r.retorno_em), { h: 'doc/' + r.id, i: 'telefone', c: 'atn', t: `Dar retorno: ${D.nomeCliente(r.cliente_id) || r.codigo}`, s: `${r.codigo} · ${moeda(D.valorDe(r))}` });
-  for (const x of v.parcelas) { const s = D.situacaoParcela(x); if (s === 'atrasada' || s === 'vence em breve') p(diasAte(x.vencimento), { h: 'contas/receber', i: 'dinheiro', c: s === 'atrasada' ? 'erro' : 'atn', t: `Receber de ${D.nomeCliente(x.cliente_id) || 'cliente'}: ${moeda(x.valor)}`, s: `${s === 'atrasada' ? 'Venceu' : 'Vence'} em ${dataBR(x.vencimento)}` }); }
-  for (const x of v.contas) { const [s, t] = D.situacaoConta(x); if (s === 'vencida' || s === 'breve') p(diasAte(x.vencimento), { h: 'contas/pagar', i: 'dinheiro', c: s === 'vencida' ? 'erro' : 'atn', t: `Pagar ${x.descricao}${x.valor ? ': ' + moeda(x.valor) : ''}`, s: t }); }
-  for (const x of v.postagens) if (x.situacao !== 'Publicada' && x.data && x.data <= hoje()) p(diasAte(x.data), { h: 'postagem/' + x.id, i: 'artes', c: 'atn', t: x.titulo, s: x.data === hoje() ? 'Postagem para hoje' : `Postagem era para ${dataBR(x.data)}` });
+  for (const o of v.obras) { const [s, t] = D.prazo(o); if (s === 'atrasado' || s === 'breve') p(diasAte(o.prazo_entrega), { h: 'projeto/' + o.id, i: 'calendario', c: s === 'atrasado' ? 'erro' : 'atn', t: o.nome, s: t }, 'Projetos'); }
+  for (const r of v.comerciais) if (D.situacaoProposta(r) === 'dar retorno') p(diasAte(r.retorno_em), { h: 'doc/' + r.id, i: 'telefone', c: 'atn', t: `Dar retorno: ${D.nomeCliente(r.cliente_id) || r.codigo}`, s: `${r.codigo} · ${moeda(D.valorDe(r))}` }, 'Propostas');
+  for (const x of v.parcelas) { const s = D.situacaoParcela(x); if (s === 'atrasada' || s === 'vence em breve') p(diasAte(x.vencimento), { d: `data-parc="${esc(x.id)}"`, i: 'dinheiro', c: s === 'atrasada' ? 'erro' : 'atn', t: `Receber de ${D.nomeCliente(x.cliente_id) || 'cliente'}: ${moeda(x.valor)}`, s: `${s === 'atrasada' ? 'Venceu' : 'Vence'} em ${dataBR(x.vencimento)}` }, 'Contas'); }
+  for (const x of v.contas) { const [s, t] = D.situacaoConta(x); if (s === 'vencida' || s === 'breve') p(diasAte(x.vencimento), { d: `data-conta="${esc(x.id)}"`, i: 'dinheiro', c: s === 'vencida' ? 'erro' : 'atn', t: `Pagar ${x.descricao}${x.valor ? ': ' + moeda(x.valor) : ''}`, s: t }, 'Contas'); }
+  for (const x of v.postagens) if (x.situacao === 'Para aprovar') p(-5, { h: 'postagem/' + x.id, i: 'artes', c: 'atn', t: `Aprovar: ${x.titulo}`, s: x.data ? `Postagem para ${dataBR(x.data)}` : 'Postagem' }, 'Postagens');
+    else if (x.situacao !== 'Publicada' && x.data && x.data <= hoje()) p(diasAte(x.data), { h: 'postagem/' + x.id, i: 'artes', c: 'atn', t: x.titulo, s: x.data === hoje() ? 'Postagem para hoje' : `Postagem era para ${dataBR(x.data)}` }, 'Postagens');
   av.sort((a, b) => a[0] - b[0]);
-  const todos = memoria.todosAvisos;
-  const lista = (todos ? av : av.slice(0, 5)).map(([, o]) => li(o));
+  // muitos avisos: separa por assunto, para as contas não esconderem a entrega de um projeto
+  const abertos = memoria.avisos ||= {};
+  const lista = av.length <= 5 ? av.map(([, o]) => li(o)) : [...av.filter((x) => !x[2]).map(([, o]) => li(o)),
+    ...['Projetos', 'Contas', 'Propostas', 'Postagens'].flatMap((g) => {
+      const l = av.filter((x) => x[2] === g);
+      return l.length ? [`<div class="grupoav"><span>${g} (${l.length})</span>${l.length > 2 ? `<button type="button" data-av="${g}">${abertos[g] ? 'Ver menos' : 'Ver mais'}</button>` : ''}</div>`, ...l.slice(0, abertos[g] ? l.length : 2).map(([, o]) => li(o))] : [];
+    })];
   const and = v.obras.filter((o) => !S.telas.encerradas.includes(o.situacao)).sort((a, b) => (a.prazo_entrega || '9').localeCompare(b.prazo_entrega || '9'));
   const at = (h, i, t) => `<${h.startsWith('!') ? `button type="button" data-ac="${h.slice(1)}"` : `a href="#/${h}"`}>${icone(i)}<span>${t}</span></${h.startsWith('!') ? 'button' : 'a'}>`;
   return {
     marca: true, aba: 'inicio',
     html: (S.erro ? nota(esc(S.erro)) : '') +
-      sec('Precisa de atenção', av.length > 5 ? `<button type="button" id="todos">${todos ? 'Ver menos' : `Ver as ${av.length}`}</button>` : '') + caixa(lista, 'Nada vencido nem para os próximos dias.') +
+      sec('Precisa de atenção') + caixa(lista, 'Nada vencido nem para os próximos dias.') +
       sec('Em campo') + `<div class="atalhos">${at('!foto', 'camera', 'Foto')}${at('!anotacao', 'nota', 'Anotação')}${at('checklists', 'checklist', 'Checklist')}${at('calculos', 'calculo', 'Cálculos')}${at('honorarios', 'honorarios', 'Honorários')}${at('postagens', 'artes', 'Postagens')}</div>` +
       sec('Projetos em andamento', '<a href="#/projetos">Todos</a>') + caixa(and.slice(0, 5).map(liObra), 'Nenhum projeto em andamento.') +
       sec('Últimas anotações', '<a href="#/anotacoes">Todas</a>') + caixa(v.anotacoes.slice(0, 3).map(liAnot), 'Nenhuma anotação.'),
-    montar: () => { const b = $('#todos'); if (b) b.onclick = () => { memoria.todosAvisos = !todos; desenhar(); }; },
+    montar: () => $$('[data-av]').forEach((b) => { b.onclick = () => { abertos[b.dataset.av] = !abertos[b.dataset.av]; desenhar(); }; }),
   };
 };
 const liObra = (o) => { const [s, t] = D.prazo(o); return li({ h: 'projeto/' + o.id, t: o.nome, s: [o.codigo, D.nomeCliente(o.cliente_id)].filter(Boolean).join(' · '), tags: tag(t, COR_SIT[s]) + (o.situacao && o.situacao !== 'Em andamento' && !S.telas.encerradas.includes(o.situacao) ? tag(o.situacao) : '') + pend(o), d: db_(o.codigo, o.nome, D.nomeCliente(o.cliente_id), o.endereco, o.cidade, o.tipo, o.uc) }); };
@@ -121,6 +137,31 @@ T.projetos = () => {
     montar: () => filtrar(tela, 'busca-obra'),
   };
 };
+/** Etapas e próximo passo, avaliados pelo computador (nucleo/andamento.py). */
+function htmlPasso(o) {
+  const p = S.estado.passos?.[o.id];
+  if (!p) return '';
+  const v = visao(), meu = (t, x) => x && String(x.obra_id ?? achar('comerciais', x.comercial_id)?.obra_id) === String(o.id);
+  const mexeu = S.ops.some(({ dados: d }) => !S.estado.ops[d.id] && d.tabela !== 'anotacoes' && (d.tabela === 'obras' ? String(D.idReal(d.reg)) === String(o.id) : ['comerciais', 'calculos', 'parcelas'].includes(d.tabela) && meu(d.tabela, v[d.tabela].find((x) => x.id === D.idReal(d.reg)))));
+  return `<div class="cx p" style="margin-top:12px"><ol class="etapas" aria-label="Etapas do projeto">${p.etapas.map(([n, s]) => `<li class="${s}"${s === 'agora' ? ' aria-current="step"' : ''}>${esc(n)}</li>`).join('')}</ol>` +
+    (mexeu ? '<div class="prox"><small>Próximo passo</small>Você mexeu neste projeto. Atualiza quando o computador receber.</div>'
+      : `<div class="prox ${p.nivel}"><small>Próximo passo</small><b>${esc(p.texto)}</b>${p.acao ? `<button type="button" class="bt forte cheio" id="passo">${esc(p.botao)}</button>` : ''}</div>`) + '</div>';
+}
+async function fazerPasso(o) {
+  const { acao, id } = S.estado.passos[o.id], r = id && achar('comerciais', id);
+  if (acao === 'receber') verParcela(id);
+  else if (acao === 'editar') editarObra(o);
+  else if (acao === 'proposta' || acao === 'contrato') ir('doc/' + id);
+  else if (acao === 'nova_proposta') ir(`doc-editar/proposta?obra=${o.id}&cliente=${o.cliente_id || ''}`);
+  else if (acao === 'gerar_contrato') acaoDoc('contrato', r);
+  else if (acao === 'parcelas') acaoDoc('parcelas', r);
+  else if (acao === 'calculo') ir('calculo/' + id);
+  else if (acao === 'novo_calculo') novoCalculo(o.id);
+  else if (acao === 'entregar' && await perguntar('Marcar como entregue?', `${o.nome} sai dos projetos em andamento.`, 'Marcar como entregue')) {
+    await D.salvar('obras', o.id, { situacao: 'Entregue' }, `Entregue: ${o.nome}`, null, 'projeto/{id}');
+    aviso('Projeto entregue');
+  }
+}
 T.projeto = (id) => {
   const o = achar('obras', id), v = visao();
   if (!o) return nenhum('Projeto');
@@ -128,7 +169,7 @@ T.projeto = (id) => {
   const calc = da('calculos'), docs = da('comerciais'), an = da('anotacoes'), [s, t] = D.prazo(o);
   return {
     titulo: o.nome, sub: o.codigo || 'Projeto novo', aba: 'projetos', volta: 'projetos', editar: () => editarObra(o),
-    html: `<div class="cx p"><div class="tags" style="margin:0">${tag(o.tipo)}${tag(o.situacao)}${s !== 'encerrado' ? tag(t && `${dataBR(o.prazo_entrega)} · ${t}`, COR_SIT[s]) : ''}${pend(o)}</div></div>
+    html: `<div class="cx p"><div class="tags" style="margin:0">${tag(o.tipo)}${tag(o.situacao)}${s !== 'encerrado' ? tag(t && `${dataBR(o.prazo_entrega)} · ${t}`, COR_SIT[s]) : ''}${pend(o)}</div></div>${htmlPasso(o)}
       <div class="acoes"><button type="button" data-ac="foto">${icone('camera')}Foto</button><button type="button" data-ac="anotacao">${icone('nota')}Anotação</button><button type="button" data-ac="checklist">${icone('checklist')}Checklist</button>${o.endereco || o.coordenadas ? `<a href="${esc(mapaUrl(o))}" target="_blank" rel="noopener">${icone('mapa')}Mapa</a>` : ''}</div>` +
       sec('Dados') + `<div class="cx">${cli ? li({ h: 'cliente/' + cli.id, i: 'clientes', t: cli.nome, s: cli.telefone || cli.codigo }) : ''}${dl([['Endereço', [o.endereco, [o.cidade, o.uf].filter(Boolean).join('/')].filter(Boolean).join(', ')], ['Distribuidora', o.concessionaria], ['Unidade consumidora', o.uc], ['Observações', o.obs]])}</div>` +
       sec('Cálculos', `<button type="button" id="ncalc">${icone('mais')}Novo</button>`) + caixa(calc.map((c) => liCalc(c)), 'Nenhum cálculo neste projeto.') +
@@ -137,6 +178,7 @@ T.projeto = (id) => {
       htmlDrive(),
     montar: () => {
       $('#ncalc').onclick = () => novoCalculo(o.id);
+      if ($('#passo')) $('#passo').onclick = () => fazerPasso(o);
       $('#ndoc').onclick = () => ir(`doc-editar/proposta?obra=${o.id}&cliente=${o.cliente_id || ''}`);
       drive(cli?.codigo, o.codigo);
     },
@@ -239,33 +281,55 @@ function verAnotacao(id) {
 }
 const copiar = (t) => navigator.clipboard.writeText(t).then(() => aviso('Copiado'), () => aviso('Não consegui copiar', 'erro'));
 const camposOnde = () => [{ k: 'obra_id', r: 'Projeto', t: 'combo', o: opObras() }, { k: 'cliente_id', r: 'Cliente (se não for de um projeto)', t: 'combo', o: opClientes() }];
+/** No Início não há projeto na tela: sugere o último aberto, no alto do formulário e com aviso. */
+function sugerir(ctx) {
+  let o = null;
+  if (!ctx.obra && !ctx.cliente) { try { o = achar('obras', localStorage.getItem('ultimaObra') || ''); } catch { /* sem armazenamento */ } }
+  if (o && S.telas.encerradas.includes(o.situacao)) o = null;
+  const cs = camposOnde();
+  if (o) cs[0].dica = 'Último projeto que você abriu. Toque para trocar.';
+  return { ctx: o ? { obra: o.id, cliente: o.cliente_id } : ctx, topo: ctx.obra || ctx.cliente ? [] : cs, fim: ctx.obra || ctx.cliente ? cs : [] };
+}
 const onde = (x) => ({ obra_id: x.obra ?? '', cliente_id: x.cliente ?? '' });
 
-function anotar(ctx) {
-  const cs = [{ k: 'tipo', r: 'Tipo', t: 'botoes', o: S.telas.tipos_anotacao }, { k: 'texto', r: 'Texto', t: 'longo', ob: true, dica: 'Dica: use o microfone do teclado para ditar.' }, { k: 'valor', r: 'Valor medido (opcional)', t: 'texto', dica: 'Ex.: 18,5 Ω' }, ...camposOnde()];
-  formulario('Nova anotação', cs, { tipo: S.telas.tipos_anotacao[0], ...onde(ctx) }, async (v) => {
+function anotar(ctx0, texto = '') {
+  const { ctx, topo: antes, fim } = sugerir(ctx0);
+  const cs = [...antes, { k: 'tipo', r: 'Tipo', t: 'botoes', o: S.telas.tipos_anotacao }, { k: 'texto', r: 'Texto', t: 'longo', ob: true, dica: 'Dica: use o microfone do teclado para ditar.' }, { k: 'valor', r: 'Valor medido (opcional)', t: 'texto', dica: 'Ex.: 18,5 Ω' }, ...fim];
+  formulario('Nova anotação', cs, { tipo: S.telas.tipos_anotacao[0], texto, ...onde(ctx) }, async (v) => {
     const o = achar('obras', idCampo(v.obra_id));
     await D.salvar('anotacoes', null, { tipo: v.tipo || 'Anotação', texto: v.texto, valor: v.valor, obra_id: o?.id ?? null, cliente_id: o ? o.cliente_id ?? null : idCampo(v.cliente_id), carimbo: agoraLocal() }, `Anotação: ${v.texto.slice(0, 50)}`, null, 'anotacoes');
     aviso('Anotação salva');
   });
 }
-function fotografar(ctx) {
-  const inp = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: 'image/*,application/pdf,.dwg,.dxf,.docx,.xlsx' });
+/** Abre a câmera ou a escolha de arquivos e devolve o que foi escolhido, já guardado no aparelho. */
+function pegarArquivos(camera, pronto) {
+  const inp = Object.assign(document.createElement('input'), camera ? { type: 'file', accept: 'image/*' } : { type: 'file', multiple: true, accept: 'image/*,application/pdf,.dwg,.dxf,.docx,.xlsx' });
+  if (camera) inp.setAttribute('capture', 'environment');
   inp.onchange = async () => {
     aviso('Preparando…');
     const as = [];
     for (const a of inp.files) try { as.push(await D.guardarArquivo(a)); } catch (e) { aviso(e.message, 'erro'); }
-    if (!as.length) return;
-    const cs = [{ k: 'legenda', r: 'Descrição (opcional)', t: 'texto' }, ...camposOnde()];
-    const urls = as.filter((a) => /^image/.test(a.blob.type)).map((a) => URL.createObjectURL(a.blob));
-    formulario(as.length === 1 ? 'Enviar arquivo' : `Enviar ${as.length} arquivos`, cs, onde(ctx), async (v, fechar) => {
-      if (!v.obra_id && !v.cliente_id) return 'Escolha o projeto ou o cliente.';
-      await fechar();
-      for (const a of as) await D.enviarArquivo(a, { obra: idCampo(v.obra_id) ?? undefined, cliente: idCampo(v.cliente_id) ?? undefined, legenda: v.legenda });
-      aviso('Na fila de envio');
-    }, 'Enviar', { montar: (c) => c.insertAdjacentHTML('afterbegin', `<div class="fotos" style="margin-bottom:14px">${urls.map((u) => `<div class="mini"><img src="${u}" alt=""></div>`).join('')}${as.filter((a) => !/^image/.test(a.blob.type)).map((a) => `<div class="mini"><span class="nomefoto">${icone('arquivo')}${esc(a.original)}</span></div>`).join('')}</div>`) });
+    if (as.length) pronto(as);
   };
   inp.click();
+}
+function fotografar(ctx) {
+  escolher('Foto ou arquivo', [{ i: 'camera', t: 'Tirar foto', s: 'Abre a câmera.', cam: true }, { i: 'artes', t: 'Escolher do celular', s: 'Fotos da galeria, PDF, planta ou outro arquivo. Aceita vários.', cam: false }],
+    ({ cam }) => pegarArquivos(cam, (as) => enviarArquivos(ctx, as, cam)));
+}
+function enviarArquivos(ctx0, as, cam = false) {
+  const { ctx, topo: antes, fim } = sugerir(ctx0), cs = [...antes, { k: 'legenda', r: 'Descrição (opcional)', t: 'texto' }, ...fim];
+  const mini = (a) => `<div class="mini">${/^image/.test(a.blob.type) ? `<img src="${URL.createObjectURL(a.blob)}" alt="">` : `<span class="nomefoto">${icone('arquivo')}${esc(a.original)}</span>`}</div>`;
+  formulario(cam ? 'Enviar fotos' : as.length === 1 ? 'Enviar arquivo' : `Enviar ${as.length} arquivos`, cs, onde(ctx), async (v, fechar) => {
+    if (!v.obra_id && !v.cliente_id) return 'Escolha o projeto ou o cliente.';
+    await fechar();
+    for (const a of as) await D.enviarArquivo(a, { obra: idCampo(v.obra_id) ?? undefined, cliente: idCampo(v.cliente_id) ?? undefined, legenda: v.legenda });
+    aviso('Na fila de envio');
+  }, 'Enviar', { montar: (c) => {
+    c.insertAdjacentHTML('afterbegin', `<div class="fotos" style="margin-bottom:14px">${as.map(mini).join('')}${cam ? `<button type="button" class="addfoto" id="outra" style="background:none">${icone('camera')}<span>Tirar outra</span></button>` : ''}</div>`);
+    const b = $('#outra', c);
+    if (b) b.onclick = () => pegarArquivos(true, (mais) => { as.push(...mais); b.insertAdjacentHTML('beforebegin', mais.map(mini).join('')); });
+  } });
 }
 
 const porNumero = () => Object.entries(S.telas.servicos).sort((a, b) => a[1].numero.localeCompare(b[1].numero));
@@ -761,8 +825,9 @@ function montarDoc(e, r, tipo, k) {
 }
 
 // ============================================================= contas (a receber e a pagar)
-const liParcela = (p) => { const s = D.situacaoParcela(p), c = achar('comerciais', p.comercial_id); return li({ t: D.nomeCliente(p.cliente_id) || '(sem cliente)', s: [p.descricao, c?.codigo].filter(Boolean).join(' · '), v: numBR(p.pago_em ? p.valor_pago ?? p.valor : p.valor), vs: p.pago_em ? `pago ${dataBR(p.pago_em)}` : dataBR(p.vencimento), tags: tag(s, COR_SIT[s]) + pend(p), d: `data-parc="${esc(p.id)}"` }); };
-const liConta = (c) => { const [s, t] = D.situacaoConta(c); return li({ t: c.descricao, s: [c.favorecido, c.categoria, c.repete && c.repete !== 'Não' ? c.repete.toLowerCase() : ''].filter(Boolean).join(' · '), v: c.valor != null ? numBR(c.valor) : '', vs: dataBR(c.vencimento), tags: tag(t, { vencida: 'erro', breve: 'atn', paga: 'ok' }[s]) + pend(c), d: `data-conta="${esc(c.id)}"` }); };
+const valorBusca = (v) => (v == null ? '' : `${numBR(v)} ${numBR(v).replace(/\./g, '')}`);
+const liParcela = (p) => { const s = D.situacaoParcela(p), c = achar('comerciais', p.comercial_id); return li({ t: D.nomeCliente(p.cliente_id) || '(sem cliente)', s: [p.descricao, c?.codigo].filter(Boolean).join(' · '), v: numBR(p.pago_em ? p.valor_pago ?? p.valor : p.valor), vs: p.pago_em ? `pago ${dataBR(p.pago_em)}` : dataBR(p.vencimento), tags: tag(s, COR_SIT[s]) + pend(p), d: `data-parc="${esc(p.id)}" ${db_(D.nomeCliente(p.cliente_id), p.descricao, c?.codigo, p.pagador, p.nota_fiscal, p.forma, valorBusca(p.valor), valorBusca(p.valor_pago), dataBR(p.vencimento), dataBR(p.pago_em))}` }); };
+const liConta = (c) => { const [s, t] = D.situacaoConta(c); return li({ t: c.descricao, s: [c.favorecido, c.categoria, c.repete && c.repete !== 'Não' ? c.repete.toLowerCase() : ''].filter(Boolean).join(' · '), v: c.valor != null ? numBR(c.valor) : '', vs: dataBR(c.vencimento), tags: tag(t, { vencida: 'erro', breve: 'atn', paga: 'ok' }[s]) + pend(c), d: `data-conta="${esc(c.id)}" ${db_(c.descricao, c.favorecido, c.categoria, D.nomeCliente(c.cliente_id), valorBusca(c.valor), dataBR(c.vencimento), dataBR(c.pago_em))}` }); };
 const segContas = (aba) => `<div class="seg">${[['receber', 'A receber'], ['pagar', 'A pagar'], ['balanco', 'Balanço']].map(([k, r]) => `<button type="button" data-ir="contas/${k}" aria-pressed="${k === aba}">${r}</button>`).join('')}</div>`;
 
 // ---------------- balanço (mesma conta de nucleo/balanco.py do programa: o que entrou e saiu, na data do pagamento)
@@ -815,9 +880,16 @@ T.contas = (aba = 'receber') => {
   const nm = (r, t, c = '') => `<div class="cx ${c}"><small>${r}</small><strong>${t}</strong></div>`;
   return {
     titulo: rec ? 'A receber' : 'A pagar', aba: 'contas', mais: () => (rec ? editarParcela() : editarConta()),
-    montar: () => { $('#ler').onclick = () => (rec ? enviarParaLer('receber') : lerBoleto()); },
+    montar: () => {
+      $('#ler').onclick = () => (rec ? enviarParaLer('receber') : lerBoleto());
+      filtrar(tela, 'busca-' + aba);
+      if ($('#maispagas')) $('#maispagas').onclick = () => { memoria['pagas-' + aba] = true; desenhar(); };
+    },
     html: htmlLeituras() + `${segContas(aba)}<div class="nums">${nm('Em aberto', soma(ab))}${nm(rec ? 'Em atraso' : 'Vencidas', soma(atr), atr.length ? 'erro' : '')}${nm(rec ? 'Recebido no mês' : 'Pago no mês', soma(pg.filter((x) => x.pago_em.slice(0, 7) === mes), (x) => x.valor_pago ?? x.valor))}${nm(rec ? 'Previsto no mês' : 'Vence no mês', soma(ab.filter((x) => (x.vencimento || '').slice(0, 7) === mes)))}</div><button type="button" class="bt forte cheio" id="ler" style="margin-top:12px">${icone(rec ? 'arquivo' : 'camera')}${rec ? 'Ler nota fiscal ou comprovante' : 'Ler boleto'}</button>` +
-      sec('Em aberto') + caixa(ab.map(rec ? liParcela : liConta), rec ? 'Nada a receber.' : 'Nenhuma conta em aberto.') + (pg.length ? sec(rec ? 'Recebidas' : 'Pagas') + caixa(pg.slice(0, 30).map(rec ? liParcela : liConta)) : ''),
+      (lista.length > 5 ? '<div style="height:14px"></div>' + buscaHtml('Buscar por nome, valor ou data') : '') +
+      `<div class="grp">${sec('Em aberto')}${caixa(ab.map(rec ? liParcela : liConta), rec ? 'Nada a receber.' : 'Nenhuma conta em aberto.')}</div>` +
+      (pg.length ? `<div class="grp">${sec(rec ? `Recebidas (${pg.length})` : `Pagas (${pg.length})`)}${caixa(pg.map((x, i) => { const h = (rec ? liParcela : liConta)(x); return i < 30 || memoria['pagas-' + aba] ? h : h.replace('data-busca=', 'data-extra hidden style="display:none" data-busca='); }))}</div>` +
+        (pg.length > 30 && !memoria['pagas-' + aba] ? `<button type="button" class="bt cheio semq" id="maispagas" style="margin-top:10px">Ver as ${pg.length - 30} mais antigas</button>` : '') : '') + '<p class="vazio nada" hidden>Nenhuma conta encontrada.</p>',
   };
 };
 // ---------------- leitura de boletos, notas e comprovantes
@@ -858,12 +930,14 @@ function cameraBoleto() {
 function enviarParaLer(lado) {
   if (!S.estado.leituras) { aviso('Atualize o programa do computador para ler documentos.', 'erro'); return; }
   const inp = Object.assign(document.createElement('input'), { type: 'file', multiple: true, accept: lado === 'pagar' ? 'image/*,application/pdf,.xml' : 'application/pdf,.xml,text/xml,.ofx' });
-  inp.onchange = async () => {
-    let n = 0;
-    for (const f of inp.files) try { const a = await D.guardarArquivo(f); await D.registrar(`Ler ${a.original}`, { tipo: 'ler', lado, anexo: a.nome, nome: a.original, tamanho: a.blob.size }, 'contas/' + lado); n++; } catch (e) { aviso(e.message, 'erro'); }
-    if (n) aviso('Enviado. O resultado aparece aqui quando o computador ler.');
-  };
+  inp.onchange = () => mandarLer(lado, [...inp.files]);
   inp.click();
+}
+async function mandarLer(lado, arqs) {
+  if (!S.estado.leituras) { aviso('Atualize o programa do computador para ler documentos.', 'erro'); return; }
+  let n = 0;
+  for (const f of arqs) try { const a = await D.guardarArquivo(f); await D.registrar(`Ler ${a.original}`, { tipo: 'ler', lado, anexo: a.nome, nome: a.original, tamanho: a.blob.size }, 'contas/' + lado); n++; } catch (e) { aviso(e.message, 'erro'); }
+  if (n) aviso('Enviado. O resultado aparece aqui quando o computador ler.');
 }
 const leituras = () => { const f = new Set(S.ops.filter((o) => o.dados.tipo === 'lancar').map((o) => o.dados.leitura)); return (S.estado.leituras || []).filter((x) => !f.has(x.id)); };
 const TIPO_LEITURA = { boleto: 'Boleto', nf: 'Nota fiscal', comprovante: 'Comprovante', extrato: 'Extrato', desconhecido: 'Não reconhecido' };
@@ -920,15 +994,20 @@ function editarParcela(p) {
 function verConta(id) {
   const c = achar('contas', id);
   if (!c) return;
-  folha(c.descricao, `<strong style="font-size:26px">${c.valor != null ? moeda(c.valor) : 'Sem valor'}</strong>${dl([['Situação', D.situacaoConta(c)[1]], ['Vencimento', dataBR(c.vencimento)], ['Paga em', dataBR(c.pago_em)], ['Quem recebe', c.favorecido], ['Cliente ligado', D.nomeCliente(c.cliente_id)], ['Tipo', c.categoria], ['Repete', c.repete], ['Observação', c.obs]]).replace(' p"', '" style="margin-top:14px"')}${c.codigo && !c.pago_em ? `<button type="button" class="bt cheio" id="c-cod" style="margin-top:14px">${icone('copiar')}Copiar código para pagar no banco</button>` : ''}<div class="botoes"><button type="button" class="bt" id="c-e">Editar</button><button type="button" class="bt forte" id="c-p">${c.pago_em ? 'Desfazer pagamento' : 'Marcar como paga'}</button></div>`, (x, fechar) => {
+  const desfazer = async () => { await D.registrar(`Pagamento desfeito: ${c.descricao}`, { tipo: 'desfazer_conta', tabela: 'contas', reg: c.id }, 'contas/pagar'); aviso('Pagamento desfeito'); };
+  const pagar = async (em) => {
+    const o = await D.registrar(`Paga: ${c.descricao}`, { tipo: 'pagar_conta', tabela: 'contas', reg: c.id, pago_em: em }, 'contas/pagar', null, TEMPO_DESFAZER + 1000);
+    aviso(c.repete && c.repete !== 'Não' ? 'Paga. O computador cria a próxima.' : 'Conta paga', '', ['Desfazer', async () => { if (await D.cancelar(o)) aviso('Pagamento desfeito'); else desfazer(); }]);
+  };
+  folha(c.descricao, `<strong style="font-size:26px">${c.valor != null ? moeda(c.valor) : 'Sem valor'}</strong>${dl([['Situação', D.situacaoConta(c)[1]], ['Vencimento', dataBR(c.vencimento)], ['Paga em', dataBR(c.pago_em)], ['Quem recebe', c.favorecido], ['Cliente ligado', D.nomeCliente(c.cliente_id)], ['Tipo', c.categoria], ['Repete', c.repete], ['Observação', c.obs]]).replace(' p"', '" style="margin-top:14px"')}${c.codigo && !c.pago_em ? `<button type="button" class="bt cheio" id="c-cod" style="margin-top:14px">${icone('copiar')}Copiar código para pagar no banco</button>` : ''}<div class="botoes"><button type="button" class="bt" id="c-e">Editar</button><button type="button" class="bt${c.pago_em ? ' forte' : ''}" id="c-p">${c.pago_em ? 'Desfazer pagamento' : 'Outra data'}</button>${c.pago_em ? '' : '<button type="button" class="bt forte" id="c-h">Paga hoje</button>'}</div>`, (x, fechar) => {
     if ($('#c-cod', x)) $('#c-cod', x).onclick = () => copiar(Bol.linha(c.codigo));
     $('#c-e', x).onclick = async () => { await fechar(); editarConta(c); };
+    if ($('#c-h', x)) $('#c-h', x).onclick = async (e) => { e.target.disabled = true; await fechar(); pagar(hoje()); };
     $('#c-p', x).onclick = async () => {
       await fechar();
-      if (c.pago_em) { await D.registrar(`Pagamento desfeito: ${c.descricao}`, { tipo: 'desfazer_conta', tabela: 'contas', reg: c.id }, 'contas/pagar'); aviso('Pagamento desfeito'); return; }
+      if (c.pago_em) { desfazer(); return; }
       const em = await new Promise((ok) => formulario('Marcar como paga', [{ k: 'd', r: 'Data do pagamento', t: 'data', ob: true }], { d: hoje() }, async (v, f2) => { if (v.d > hoje()) return 'A data está no futuro.'; await f2(); ok(v.d); }, 'Confirmar'));
-      await D.registrar(`Paga: ${c.descricao}`, { tipo: 'pagar_conta', tabela: 'contas', reg: c.id, pago_em: em }, 'contas/pagar');
-      aviso(c.repete && c.repete !== 'Não' ? 'Paga. O computador cria a próxima.' : 'Conta paga');
+      pagar(em);
     };
   });
 }
@@ -948,15 +1027,23 @@ function editarConta(c, ini) {
 T.postagens = () => { const L = S.telas.postagem.situacoes, f = memoria.fpost ||= 'abertas'; return {
   titulo: 'Postagens', volta: '', mais: () => editarPostagem(),
   html: seg('fpost', [['abertas', 'A publicar'], ['todas', 'Todas']], f) + caixa(visao().postagens.filter((p) => f === 'todas' || p.situacao !== L.at(-1)).sort((a, b) => (f === 'todas' ? (b.data || '').localeCompare(a.data || '') : (a.data || '9').localeCompare(b.data || '9'))).map((p) => li({ h: 'postagem/' + p.id, i: 'artes', t: p.titulo, s: [p.canal, p.formato].filter(Boolean).join(' · '), vs: dataBR(p.data), tags: tag(p.situacao, p.situacao === L.at(-1) ? 'ok' : '') + pend(p) })), 'Nenhuma postagem.') }; };
+const previaPost = (p) => {
+  const v = p.situacao === 'Para aprovar' && S.estado.previas?.[p.id];
+  if (!v) return '';
+  return (v.artes.length ? `<div class="carrossel">${v.artes.map((u, i) => `<img src="${esc(u)}" alt="Arte ${i + 1}">`).join('')}</div>` : '') + (v.artes.length < v.total || !v.total ? `<p class="vazio" style="padding:8px 2px">${v.total ? `Prévia de ${v.artes.length} de ${v.total} artes. Veja as outras no computador antes de aprovar.` : 'Ainda sem arte na pasta.'}</p>` : '<div style="height:10px"></div>');
+};
 T.postagem = (id) => {
   const p = achar('postagens', id);
   if (!p) return nenhum('Postagem');
   return {
     titulo: p.titulo, sub: 'Postagem', volta: 'postagens', editar: () => editarPostagem(p),
-    html: `<div class="cx">${dl([['Situação', p.situacao], ['Data', [dataBR(p.data), p.hora].filter(Boolean).join(' às ')], ['Canal', p.canal], ['Formato', p.formato], ['Serviço', p.servico && servico(p.servico)], ['Observações', p.obs]])}${pend(p) ? `<div class="p" style="padding-top:0">${pend(p)}</div>` : ''}</div>` + sec('Legenda', p.legenda ? `<button type="button" id="cl">${icone('copiar')}Copiar</button>` : '') + `<div class="cx p"><p class="texto">${esc(p.legenda || 'Sem legenda.')}</p></div>` +
-      (p.situacao !== 'Publicada' ? `<div class="botoes"><button type="button" class="bt forte" id="pub">${icone('ok')}Marcar como publicada</button></div>` : '') + '<p class="vazio">As artes ficam na pasta “Artes e postagens” do computador. Se o espelho estiver ligado em Escritório, elas também aparecem no app do Drive.</p>',
+    html: previaPost(p) + `<div class="cx">${dl([['Situação', p.situacao], ['Data', [dataBR(p.data), p.hora].filter(Boolean).join(' às ')], ['Canal', p.canal], ['Formato', p.formato], ['Serviço', p.servico && servico(p.servico)], ['Observações', p.obs]])}${pend(p) ? `<div class="p" style="padding-top:0">${pend(p)}</div>` : ''}</div>` + sec('Legenda', p.legenda ? `<button type="button" id="cl">${icone('copiar')}Copiar</button>` : '') + `<div class="cx p"><p class="texto">${esc(p.legenda || 'Sem legenda.')}</p></div>` +
+      (p.situacao === 'Para aprovar' ? `<div class="botoes"><button type="button" class="bt" id="aju">Pedir ajuste</button><button type="button" class="bt forte" id="apr">${icone('ok')}Aprovar</button></div>` : '') +
+      (!['Publicada', 'Para aprovar'].includes(p.situacao) ? `<div class="botoes"><button type="button" class="bt forte" id="pub">${icone('ok')}Marcar como publicada</button></div>` : '') + '<p class="vazio">As artes ficam na pasta “Artes e postagens” do computador. Se o espelho estiver ligado em Escritório, elas também aparecem no app do Drive.</p>',
     montar: () => {
       const a = $('#cl'), b = $('#pub');
+      if ($('#apr')) $('#apr').onclick = async () => { await D.salvar('postagens', p.id, { situacao: 'Aprovada', ...(S.estado.previas?.[p.id] && { aprovado_versao: S.estado.previas[p.id].versao }) }, `Aprovada: ${p.titulo}`, null, 'postagem/{id}'); aviso('Aprovada'); };
+      if ($('#aju')) $('#aju').onclick = () => formulario('Pedir ajuste', [{ k: 't', r: 'O que precisa mudar?', t: 'longo', ob: true }], {}, async (v) => { await D.salvar('postagens', p.id, { situacao: 'Em criação', obs: `Ajuste pedido: ${v.t}` }, `Ajuste: ${p.titulo}`, null, 'postagem/{id}'); aviso('Ajuste pedido'); }, 'Enviar');
       if (a) a.onclick = () => copiar(p.legenda);
       if (b) b.onclick = async () => { await D.salvar('postagens', p.id, { situacao: 'Publicada' }, `Publicada: ${p.titulo}`, null, 'postagem/{id}'); aviso('Marcada como publicada'); };
     },
@@ -971,6 +1058,43 @@ function editarPostagem(p) {
   });
 }
 
+// ============================================================= aparência
+const temaAtual = () => { try { return localStorage.getItem('tema') || ''; } catch { return ''; } };
+const noEscuro = () => (temaAtual() || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+function mudarTema(t) { try { if (t) localStorage.setItem('tema', t); else localStorage.removeItem('tema'); } catch { aviso('Não consegui guardar a escolha.', 'erro'); } window.aplicarTema?.(); }
+
+// ============================================================= o que veio pelo Compartilhar do celular
+T.recebido = async () => {
+  const c = await caches.open('recebidos'), ks = await c.keys();
+  const itens = await Promise.all(ks.map(async (k) => { const r = await c.match(k); return r.headers.get('x-texto') ? { k, texto: await r.text() } : { k, nome: decodeURIComponent(r.headers.get('x-nome') || 'arquivo'), blob: await r.blob() }; }));
+  const arqs = itens.filter((x) => x.blob), cod = Bol.codigo(itens.map((x) => x.texto || '').join('\n'));
+  const limpar = async () => { for (const x of itens) await c.delete(x.k); };
+  const imagem = arqs.some((a) => /^image/.test(a.blob.type));
+  const op = [];
+  if (cod) op.push(['pagar', 'dinheiro', 'Lançar o boleto', 'Os números do boleto vieram no texto.', async () => { await limpar(); trocar('contas/pagar'); contaDoCodigo(cod); }]);
+  const ler_ = (lado) => async () => { await limpar(); trocar('contas/' + lado); mandarLer(lado, arqs.map((a) => new File([a.blob], a.nome, { type: a.blob.type }))); };
+  if (arqs.length) {
+    op.push(['pagar', 'dinheiro', 'É conta a pagar', 'Boleto, nota ou comprovante. O computador lê e lança.', ler_('pagar')]);
+    if (!imagem) op.push(['receber', 'honorarios', 'É recebimento', 'Nota fiscal ou comprovante de quem pagou você.', ler_('receber')]);
+    op.push(['guardar', 'projetos', 'Guardar num projeto', 'Vai para a pasta do projeto ou do cliente.', async () => {
+      const as = [];
+      for (const a of arqs) try { as.push(await D.guardarArquivo(new File([a.blob], a.nome, { type: a.blob.type }))); } catch (e) { aviso(e.message, 'erro'); }
+      if (as.length !== arqs.length) return;
+      await limpar(); trocar(''); enviarArquivos({}, as);
+    }]);
+  }
+  const txt = itens.map((x) => x.texto).filter(Boolean).join('\n');
+  if (txt && !cod) op.push(['nota', 'nota', 'Guardar como anotação', '', async () => { await limpar(); trocar(''); anotar({}, txt); }]);
+  return {
+    titulo: 'Recebido', volta: '',
+    html: itens.length ? `<div class="cx">${arqs.map((a) => `<div class="li">${icone('arquivo')}<span class="t"><b>${esc(a.nome)}</b></span></div>`).join('')}${txt ? `<p class="texto p">${esc(txt.slice(0, 600))}</p>` : ''}</div>${sec('O que fazer?')}${caixa(op.map(([, i, t, s_], n) => li({ i, t, s: s_, d: `data-op="${n}"` })))}<button type="button" class="bt cheio" id="jogar" style="margin-top:14px">Descartar</button>` : '<p class="vazio">Nada para mostrar. No outro aplicativo, toque em Compartilhar e escolha TMT.</p>',
+    montar: () => {
+      $$('[data-op]').forEach((b) => { b.onclick = () => op[+b.dataset.op][4](); });
+      if ($('#jogar')) $('#jogar').onclick = async () => { await limpar(); trocar(''); };
+    },
+  };
+};
+
 // ============================================================= sincronização e busca
 T.sinc = () => {
   const n = S.ops.filter((o) => !o.enviada).length;
@@ -980,13 +1104,14 @@ T.sinc = () => {
     html: (S.erro ? nota(esc(S.erro), 'erro') : '') + `<div class="cx"><dl class="kv p"><div><dt>Dados do computador</dt><dd>${horaBR(S.estado.gerado_em)}</dd></div><div><dt>Última conversa com o Drive</dt><dd>${S.ultima ? horaBR(S.ultima) : 'nunca'}</dd></div><div><dt>Cálculos sem internet</dt><dd id="off">…</dd></div></dl><div class="p" style="padding-top:0"><button type="button" class="bt forte cheio" id="agora"${S.rodando ? ' disabled' : ''}>${icone('sinc')}${S.rodando ? 'Sincronizando…' : 'Sincronizar agora'}</button></div></div>` +
       sec(n ? `Na fila (${n} a enviar)` : 'Na fila') + caixa(S.ops.map((o) => li({ h: o.rota || '', i: o.enviada ? 'computador' : 'relogio', t: o.titulo, s: o.enviada ? 'No Drive, aguardando o programa do computador' : 'Guardada no celular, a enviar' })), 'Tudo aplicado no computador.') +
       sec('Avisos do computador') + caixa(av, 'Nenhum aviso.') +
-      sec('Este celular') + `<div class="cx p"><p style="margin-bottom:12px;color:var(--suave)">Os cadastros ficam guardados neste aparelho. Use senha ou digital na tela de bloqueio.</p><button type="button" class="bt perigo cheio" id="sair">Desconectar e apagar os dados daqui</button></div>`,
+      sec('Este celular') + `<div class="cx p"><p style="margin-bottom:8px">Aparência</p>${`<div class="seg" id="tema">${[['', 'Igual ao celular'], ['light', 'Claro'], ['dark', 'Escuro']].map(([k, r]) => `<button type="button" data-v="${k}" aria-pressed="${k === temaAtual()}">${r}</button>`).join('')}</div>`}<p style="margin-bottom:12px;color:var(--suave)">Os cadastros ficam guardados neste aparelho. Use senha ou digital na tela de bloqueio.</p><button type="button" class="bt perigo cheio" id="sair">Desconectar e apagar os dados daqui</button></div>`,
     montar: async () => {
       if (S.avisos.some((a) => !a.visto)) D.limparAvisos();
       $('#agora').onclick = () => D.sincronizar();
+      $$('#tema button').forEach((b) => { b.onclick = () => { mudarTema(b.dataset.v); desenhar(); }; });
       $('#sair').onclick = async () => {
         if (!await perguntar('Desconectar este celular?', (S.ops.some((o) => !o.enviada) ? 'Há alterações que ainda não foram enviadas e serão perdidas. ' : '') + 'Os dados saem deste aparelho. No computador e no Drive não muda nada.', 'Desconectar', true)) return;
-        await D.desconectar(); localStorage.clear(); location.replace('./');
+        await D.desconectar(); localStorage.clear(); await caches.delete('recebidos'); location.replace('./');
       };
       $('#off').textContent = await db.ler('motorBaixado') ? 'prontos' : 'baixando';
     },
@@ -994,10 +1119,31 @@ T.sinc = () => {
 };
 T.busca = () => {
   const v = visao();
+  if (atual.h !== 'busca' && !voltando) memoria.buscaGeral = '';
+  // monta só o que foi encontrado: com muitos cadastros, a lista inteira deixava a tela pesada
+  const grupos = [['Projetos', v.obras, liObra], ['Clientes', v.clientes, (c) => li({ h: 'cliente/' + c.id, i: 'clientes', t: c.nome, s: [c.codigo, c.telefone].filter(Boolean).join(' · '), d: db_(c.nome, c.codigo, c.telefone, (c.telefone || '').replace(/\D/g, ''), c.cidade) })],
+    ['Propostas e contratos', v.comerciais, liDoc], ['Cálculos', v.calculos, (c) => liCalc(c, true)], ['Contas a pagar', v.contas, liConta], ['A receber', v.parcelas, liParcela], ['Anotações', v.anotacoes, liAnot],
+    ['Postagens', v.postagens, (p) => li({ h: 'postagem/' + p.id, i: 'artes', t: p.titulo, s: p.canal, vs: dataBR(p.data), d: db_(p.titulo, p.canal, p.legenda) })]];
+  let idx = null;
+  const ver = {};
   return {
     titulo: 'Buscar', volta: '',
-    html: buscaHtml('Cliente, projeto, proposta, cálculo…') + '<div class="cx">' + [...v.obras.map(liObra), ...v.clientes.map((c) => li({ h: 'cliente/' + c.id, i: 'clientes', t: c.nome, s: [c.codigo, c.telefone].filter(Boolean).join(' · '), d: db_(c.nome, c.codigo, c.telefone, c.cidade) })), ...v.comerciais.map(liDoc), ...v.calculos.map((c) => liCalc(c, true))].join('') + '</div><p class="vazio nada" hidden>Nada encontrado.</p>',
-    montar: () => { memoria.buscaGeral = ''; filtrar(tela, 'buscaGeral'); $('.busca input').focus(); },
+    html: buscaHtml('Cliente, projeto, conta, proposta…') + '<div id="achados"></div>',
+    montar: () => {
+      const inp = $('.busca input'), alvo = $('#achados');
+      const f = () => {
+        const q = semAcento(memoria.buscaGeral = inp.value).trim();
+        if (q.length < 2) { alvo.innerHTML = '<p class="vazio">Digite pelo menos 2 letras ou números. Procura em projetos, clientes, propostas, cálculos, contas, anotações e postagens.</p>'; return; }
+        idx ||= grupos.map(([n, l, h]) => [n, l.map((x) => { const t = h(x); return [t.match(/data-busca="([^"]*)"/)[1], t]; })]);
+        const qe = esc(q);
+        alvo.innerHTML = idx.map(([n, l]) => { const a = l.filter(([b]) => b.includes(qe)), m = ver[n] ? a.length : 8; return a.length ? sec(`${n} (${a.length})`, a.length > m ? `<button type="button" data-ver="${n}">Ver todos</button>` : '') + caixa(a.slice(0, m).map((x) => x[1])) : ''; }).join('') || '<p class="vazio">Nada encontrado.</p>';
+      };
+      alvo.onclick = (e) => { const b = e.target.closest('[data-ver]'); if (b) { ver[b.dataset.ver] = true; f(); } };
+      inp.value = memoria.buscaGeral || '';
+      inp.oninput = f;
+      f();
+      if (!voltando) inp.focus();
+    },
   };
 };
 
@@ -1063,19 +1209,23 @@ async function desenhar(forcar) {
   if (esta !== vez) return;
   atual = { h, d };
   tela.onclick = null;
+  if (d.contexto?.obra) try { localStorage.setItem('ultimaObra', d.contexto.obra); } catch { /* só perde a sugestão */ }
+  const dig = mesma && document.activeElement?.matches('.busca input') ? document.activeElement.selectionStart : null;   // não tira o teclado de quem está buscando
 
-  topo.innerHTML = d.marca ? `<img src="icones/simbolo.png" alt=""><h1>TMT Projetos</h1><a class="ico" href="#/busca" aria-label="Buscar">${icone('busca')}</a>`
+  topo.innerHTML = d.marca ? `<img src="icones/simbolo.png" alt=""><h1>TMT Projetos</h1><button type="button" class="ico" id="t-tema" aria-label="${noEscuro() ? 'Usar o modo claro' : 'Usar o modo escuro'}">${icone(noEscuro() ? 'sol' : 'lua')}</button><a class="ico" href="#/busca" aria-label="Buscar">${icone('busca')}</a>`
     : `${d.volta !== undefined ? `<button type="button" class="ico" id="voltar" aria-label="Voltar">${icone('voltar')}</button>` : '<span style="width:12px"></span>'}<h1>${esc(d.titulo)}${d.sub ? `<small>${esc(d.sub)}</small>` : ''}</h1>${d.duplicar ? `<button type="button" class="ico" id="t-dup" aria-label="Duplicar">${icone('duplicar')}</button>` : ''}${d.editar ? `<button type="button" class="ico" id="t-ed" aria-label="Editar">${icone('editar')}</button>` : ''}${d.mais ? `<button type="button" class="ico" id="t-mais" aria-label="Adicionar">${icone('mais')}</button>` : ''}`;
   topo.insertAdjacentHTML('beforeend', '<a class="ico" id="nuvem" href="#/sinc"></a>');
   nuvem();
   const q = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
   q('#voltar', () => (navegou > 0 ? history.back() : trocar(d.volta === true ? '' : d.volta)));
+  q('#t-tema', () => { mudarTema(noEscuro() ? 'light' : 'dark'); desenhar(); });
   q('#t-ed', d.editar); q('#t-mais', d.mais); q('#t-dup', d.duplicar);
   document.title = d.marca ? 'TMT Projetos' : `${d.titulo} · TMT`;
   abas.innerHTML = d.edicao ? '' : [['', 'house', 'Início', 'inicio'], ['projetos', 'projetos', 'Projetos', 'projetos'], ['clientes', 'clientes', 'Clientes', 'clientes'], ['comercial', 'comercial', 'Propostas', 'comercial'], ['contas', 'dinheiro', 'Contas', 'contas']].map(([a, i, t, k]) => `<a href="#/${a}"${d.aba === k ? ' aria-current="page"' : ''}>${icone(i)}${t}</a>`).join('');
   tela.replaceChildren();
   tela.innerHTML = d.html;
   d.montar?.();
+  if (dig !== null) { const i = $('.busca input', tela); i?.focus(); i?.setSelectionRange(dig, dig); }
   tela.scrollTop = mesma ? (forcar ? 0 : y) : voltando ? rolagem[h] || 0 : 0;
   voltando = false;
 }

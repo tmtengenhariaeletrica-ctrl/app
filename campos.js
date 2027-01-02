@@ -1,5 +1,5 @@
 // Formulários montados a partir da descrição das telas que vem do programa do computador.
-import { $, $$, db, esc, icone, sim, vazio, aviso, numBR } from './base.js';
+import { $, $$, db, esc, folha, icone, semAcento, sim, vazio, aviso, numBR } from './base.js';
 import { S, guardarArquivo } from './sinc.js';
 
 /** [chave, rótulo, tipo, padrão, opções, obrigatório] → objeto. Cadastros usam [chave, rótulo, tipo, opções]. */
@@ -8,6 +8,27 @@ export const campoCadastro = ([k, r, t, o]) => ({ k, r, t: t === 'entry' ? 'text
 
 const NUMERICO = /(^|_)(w|kw|kva|kv|ka|m|m2|pct|a|qtd|fp|fd|ng|km|horas|valor|minimo|dias|area|altura|largura|comprimento|temperatura|agrupados|unidades|colunas|limite|icc|i2t|total|dv|meses|n)$|^(valor|area|demanda|dv_|icc|icn|temperatura|comprimento|largura|altura)/;
 const opcoes = (o, v) => (o || []).map((x) => { const [a, b] = Array.isArray(x) ? x : [x, x]; return `<option value="${esc(a)}"${String(a) === String(v ?? '') ? ' selected' : ''}>${esc(b === '' ? '(nenhum)' : b)}</option>`; }).join('');
+
+// Listas longas de projetos e clientes: em vez da lista do celular, um botão que abre a lista com busca.
+const COM_BUSCA = /^_?(cli|obra|cliente_id|obra_id)$/, listas = new Map();
+const rotulo = (o, v) => { const x = o.find((y) => String(y[0]) === String(v ?? '')); return x ? x[1] : 'Escolha…'; };
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-t=lista]');
+  if (!b) return;
+  const o = listas.get(b.dataset.k), nome = $(`label[for="${b.id}"]`, b.closest('.campo'))?.textContent || 'Escolha';
+  folha(nome, `<div class="busca">${icone('busca')}<input type="search" placeholder="Buscar" aria-label="Buscar"></div><div>${o.map(([v, r], i) => `<button type="button" class="li" data-i="${i}" data-q="${esc(semAcento(r))}"${String(v) === b.value ? ' aria-current="true"' : ''}><span class="t"><b>${esc(r)}</b></span>${String(v) === b.value ? icone('ok') : ''}</button>`).join('')}</div><p class="vazio" hidden>Nada encontrado.</p>`, (c, fechar) => {
+    const inp = $('input', c), itens = $$('[data-i]', c);
+    inp.oninput = () => { const q = semAcento(inp.value); let n = 0; for (const x of itens) { const ok = x.dataset.q.includes(q); x.style.display = ok ? '' : 'none'; n += ok; } $('.vazio', c).hidden = n > 0; };
+    c.onclick = async (ev) => {
+      const x = ev.target.closest('[data-i]');
+      if (!x) return;
+      b.value = o[+x.dataset.i][0];
+      $('span', b).textContent = o[+x.dataset.i][1];
+      await fechar();
+      for (const t of ['input', 'change']) b.dispatchEvent(new Event(t, { bubbles: true }));
+    };
+  });
+});
 
 export function htmlCampo(c0, valor) {
   const c = campo(c0);
@@ -18,7 +39,10 @@ export function htmlCampo(c0, valor) {
   const rot = `<label for="${id}">${esc(c.r)}${c.ob ? ' <b class="ob" title="obrigatório">*</b>' : ''}</label>`;
   if (c.t === 'check') return `<label class="chave"><span>${esc(c.r)}</span><input type="checkbox" ${at}${sim(v) ? ' checked' : ''}></label>`;
   let e;
-  if (c.t === 'combo') {
+  if (c.t === 'combo' && COM_BUSCA.test(c.k) && c.o.length > 9) {
+    listas.set(c.k, c.o);
+    e = `<button type="button" class="sel" id="${id}" data-k="${esc(c.k)}" data-t="lista" value="${esc(v)}"><span>${esc(rotulo(c.o, v))}</span>${icone('seta')}</button>`;
+  } else if (c.t === 'combo') {
     const tem = (c.o || []).some((x) => String(Array.isArray(x) ? x[0] : x) === String(v));
     e = `<select ${at}>${tem ? '' : `<option value="${esc(v)}" selected>${esc(v || 'Escolha…')}</option>`}${opcoes(c.o, v)}</select>`;
   } else if (c.t === 'combo_livre') e = `<input ${at} value="${esc(v)}" list="${id}-l" autocomplete="off"><datalist id="${id}-l">${opcoes(c.o)}</datalist>`;

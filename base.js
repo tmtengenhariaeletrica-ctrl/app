@@ -7,6 +7,7 @@ export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const sim = (v) => ['1', 'true', 'sim', 's'].includes(String(v).toLowerCase());
 export const vazio = (v) => v === null || v === undefined || String(v).trim() === '';
+export const semAcento = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 export const clonar = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 
 const dois = (n) => String(n).padStart(2, '0');
@@ -18,8 +19,9 @@ export const horaBR = (iso) => { const d = new Date(iso); return isNaN(d) ? '' :
 export const agoraLocal = () => { const d = new Date(); return `${isoDe(d)}T${dois(d.getHours())}:${dois(d.getMinutes())}`; };
 export const diasAte = (iso) => { const [a, m, d] = iso.slice(0, 10).split('-').map(Number); const h = new Date(); return Math.round((Date.UTC(a, m - 1, d) - Date.UTC(h.getFullYear(), h.getMonth(), h.getDate())) / 864e5); };
 
-export const moeda = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-export const numBR = (v) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const FMT = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });      // um só: criar a cada valor é lento
+export const moeda = (v) => 'R$ ' + FMT.format(Number(v || 0));
+export const numBR = (v) => FMT.format(Number(v));
 /** '1.500,00', '1500.5', 'R$ 2.000' → número; vazio ou inválido → null (mesma regra do programa). */
 export function numero(s) {
   if (typeof s === 'number') return s;
@@ -62,12 +64,19 @@ export const db = {
 
 // ------------------------------------------------------------- avisos e folhas
 let tempo;
-export function aviso(txt, tipo = '') {
+/** acao: [texto, função] põe um botão no aviso (ex.: Desfazer), que dura mais. */
+export const TEMPO_DESFAZER = 7000;
+export function aviso(txt, tipo = '', acao = null) {
   const t = $('#aviso');
   t.textContent = txt;
-  t.className = 'mostrar ' + tipo;
+  t.className = `mostrar ${tipo}${acao ? ' com' : ''}`;
+  if (acao) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: acao[0] });
+    b.onclick = () => { clearTimeout(tempo); t.className = ''; acao[1](); };
+    t.append(b);
+  }
   clearTimeout(tempo);
-  tempo = setTimeout(() => { t.className = ''; }, tipo === 'erro' ? 6000 : 3000);
+  tempo = setTimeout(() => { t.className = ''; }, acao ? TEMPO_DESFAZER : tipo === 'erro' ? 6000 : 3000);
 }
 
 /** Folha por cima da tela. montar(corpo, fechar) preenche. O botão voltar do celular fecha a folha. */
